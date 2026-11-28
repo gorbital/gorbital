@@ -4,6 +4,16 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
+## Unreleased
+
+### Security
+
+- **The v0.1-layout templates no longer return the storage driver's error from `GET /ops/storage`**, as the library has since v0.3.5. `orb upgrade` brings the change to v0.1 apps: a fixed description in the response, the driver's error in the app's log. Until then, the v0.3.5 upgrade notes say how to make the change by hand.
+
+### Fixed
+
+- **`modules/jwt`'s package doc and the security-layers guide said `azp` is never read**, which isn't so when `AudienceClaim` names it, as it does for Clerk, and named Cognito and Firebase as providers whose ID and access tokens share an audience; Cognito's are told apart by the claim, and a Firebase ID token's `aud` is the project ID.
+
 ## v0.3.5 (2026-11-28)
 
 ### Security

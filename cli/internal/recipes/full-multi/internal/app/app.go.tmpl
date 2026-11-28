@@ -407,6 +407,8 @@ func (a *App) build(ctx context.Context) error {
 			Suppressions: suppressions,
 			// File storage for /ops/storage (ADR-0075).
 			Storage: a.storage,
+			// Where /ops/storage logs the driver's error (OPS-3).
+			Logger: a.logger,
 			// Live observability and incidents (ADR-0064).
 			Observability:  observabilityStore,
 			Incidents:      observabilityStore,
