@@ -67,7 +67,7 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
 
    CI passes on that commit even though the version it names is not published: `orb new --local` and the golden apps replace **every** gorbital module with the checkout, so nothing resolves from the proxy. If a job does fail on `unknown revision`, a `replace` is missing rather than the release being early — add it instead of pushing the tag to make the error go away.
 
-2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow" and the version. Its `requirements` job must be green. Running `scripts/set-requirements.sh v0.3.2 --check` locally proves the same thing, but the workflow leaves a record that the release was checked.
+2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow" and the version. Its `requirements` job must be green. Its `gorelease` job compares the module you name with its previous release and reports API changes the version number doesn't allow; it runs only from "Run workflow", because once a tag is on the module proxy it refuses the version as already existing. Running `scripts/set-requirements.sh v0.3.2 --check` locally proves the same thing, but the workflow leaves a record that the release was checked.
 
 3. **Create the tags**, which repeats the requirements check and refuses a dirty tree or a commit that isn't on `origin/main`.
 
