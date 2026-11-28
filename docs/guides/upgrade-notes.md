@@ -23,6 +23,8 @@ go mod tidy
 
 Build and deploy with the latest Go patch release (1.26.11 or newer, or 1.27.4 or newer on Go 1.27).
 
+**Apps on the v0.1 layout, and apps that ejected `ops`, keep their own copy of `/ops/storage`**, so upgrading the library doesn't change what it returns: a failed storage check still puts the driver's error, with its request ID and any access-key message, in the response's `error` field. In `internal/modules/ops/usecase/storage.go`, replace `err.Error()` in `StorageStatus` with a fixed description and log the error instead, as the library's `gorbital/opshttp/internal/usecase/storage.go` does; the `orb` release after v0.3.5 brings the same change through `orb upgrade`.
+
 ## Upgrading to v0.3.0
 
 **Your app needs no code changes.** The library is additive: every name v0.2 apps use keeps working, `apicheck` records one changed line and no removed one, and the HTTP contract, problem codes, permission names, role names and migration versions of an existing app are unchanged. `go get gorbital.dev@v0.3.0` and its modules, and you are done.

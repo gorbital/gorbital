@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"gorbital.dev/actor"
@@ -64,6 +65,9 @@ type Deps struct {
 	// StreamInterval is how often a stream sends an overview; zero means
 	// DefaultStreamInterval.
 	StreamInterval time.Duration
+	// Logger receives what the responses leave out, such as a storage
+	// driver's error; nil discards it.
+	Logger *slog.Logger
 }
 
 // TestEmailsPerHour is how many test emails each operator may send an hour.
@@ -92,16 +96,22 @@ type Service struct {
 	streams        *observability.Streams
 	reauthenticate func(ctx context.Context, token string) (context.Context, error)
 	streamInterval time.Duration
+	logger         *slog.Logger
 }
 
 // NewService returns a Service.
 func NewService(d Deps) *Service {
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	return &Service{
 		settings: d.Settings, flags: d.Flags, jobs: d.Jobs, audit: d.Audit, releases: d.Releases, mailer: d.Mailer, mail: d.Mail,
 		signInMethods: d.SignInMethods, system: d.System, retention: d.Retention,
 		testEmailLimiter: d.TestEmailLimiter, suppressions: d.Suppressions, rateLimits: d.RateLimits, storage: d.Storage,
 		observability: d.Observability, incidents: d.Incidents, streams: d.Streams,
 		reauthenticate: d.Reauthenticate, streamInterval: d.StreamInterval,
+		logger: logger,
 	}
 }
 

@@ -19,7 +19,7 @@ handler := idp.Middleware(logger)(mux)
 
 Keys are fetched when the authenticator is created, cached as long as the provider's Cache-Control allows (between 5 minutes and 24 hours), and fetched again when a token names a key the cache doesn't have, at most once every 30 seconds. Nothing runs in the background.
 
-The audience is the only thing that separates token types: "typ", "token\_use" and "azp" are never read, so where an ID token and an access token share an audience, as when [Config.Audiences](#Config.Audiences) is the OAuth client ID, both are accepted. Refuse the one you don't want in [Config.ActorFrom](#Config.ActorFrom).
+The audience is the only thing that separates token types: "typ" and "token\_use" are never read, nor is "azp" unless [Config.AudienceClaim](#Config.AudienceClaim) names it, so where an ID token and an access token share an audience, as when [Config.Audiences](#Config.Audiences) is the OAuth client ID that a Google ID token carries in "aud", both are accepted. Refuse the one you don't want in [Config.ActorFrom](#Config.ActorFrom).
 
 Stability: experimental until v0.2.0 (ADR-0015, ADR-0085).
 
