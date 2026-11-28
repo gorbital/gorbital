@@ -29,7 +29,7 @@ Two other ways to get `orb`:
 | A release binary | Download the archive for your system from [GitHub releases](https://github.com/gorbital/gorbital/releases), [verify it](#verifying-a-release-binary), and put `orb` on your `PATH` |
 | From a checkout, to work on gorbital itself | `git clone https://github.com/gorbital/gorbital.git`, then `cd gorbital/cli && go install ./cmd/orb`. Run it again after pulling changes. Create apps against the checkout with `orb new --local <path>` ([local development](local-development.md)) |
 
-Build `orb` with the latest Go patch release. `orb` writes every file through `os.Root` so nothing escapes the app, and Go releases before 1.26.5 have `os.Root` escapes that were fixed later. The `go.mod` directive stays at `go 1.26.0` ([ADR-0015](../adr/0015-public-api-and-stability-tiers.md)), so `go install` accepts an older toolchain. When it does, `orb version` prints a warning and `orb doctor` warns in its `orb` check.
+Build `orb` with the latest Go patch release. `orb` writes every file through `os.Root` so nothing escapes the app, and Go releases before 1.26.9 have `os.Root` escapes that were fixed later; the Dev Portal is an HTTP server, and Go releases before 1.26.11 (1.27.4 on Go 1.27) lack `net/http` and `crypto/tls` fixes it needs. The `go.mod` directive stays at `go 1.26.0` ([ADR-0015](../adr/0015-public-api-and-stability-tiers.md)), so `go install` accepts an older toolchain. When it does, `orb version` prints a warning and `orb doctor` warns in its `orb` check.
 
 ### Verifying a release binary
 
@@ -737,7 +737,7 @@ orb doctor · shop-api (full, single tenancy)
 | Check | Fails when | Warns when |
 |---|---|---|
 | `go`, `git`, `docker` | Go isn't installed | Go is older than `go.mod` needs; git isn't installed; Docker isn't running (Full preset) |
-| `orb` | | `orb` was built with a Go release older than 1.26.5, which lacks `os.Root` security fixes; reinstall it with the latest Go patch release |
+| `orb` | | `orb` was built with a Go release older than 1.26.11, or 1.27.4 on Go 1.27, which lacks `os.Root` and `net/http` security fixes; reinstall it with the latest Go patch release |
 | `gorbital.yaml`, `gorbital.lock` | Either is unreadable, or the lock was written by a newer `orb` | The lock is missing, format v1 (from a development build before `orb upgrade`), or from an older `orb` (run `orb upgrade`) |
 | `library` | A `replace` directive points at something that isn't an gorbital checkout | `go.mod` doesn't require `gorbital.dev` |
 | `anchor` (Full preset on the v0.1 layout) | A line generators insert after is gone: `//orb:anchor modules`, `//orb:anchor jobs`, `//orb:anchor user-permissions`, `//orb:anchor org-permissions` (multi-tenant), or the mail block in `.env.example` | |

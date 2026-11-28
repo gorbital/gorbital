@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -343,6 +344,9 @@ func (p *Provider) verify(ctx context.Context, raw, nonce string, audiences []st
 	if raw == "" || nonce == "" {
 		return Identity{}, fmt.Errorf("%w: an ID token and nonce are required", ErrInvalidToken)
 	}
+	if err := compactToken(raw); err != nil {
+		return Identity{}, err
+	}
 	now := p.now()
 	verifier := oidc.NewVerifier("", p.keys, &oidc.Config{
 		SkipClientIDCheck: true, // checked below against several client IDs
@@ -424,7 +428,44 @@ func sharedAudience(got, allowed []string) string {
 }
 
 func invalid(err error) error {
-	return fmt.Errorf("%w: %v", ErrInvalidToken, err) //nolint:errorlint // the library's errors aren't API
+	return fmt.Errorf("%w: %s", ErrInvalidToken, shortReason(err))
+}
+
+// maxTokenBytes is the longest ID token or Apple notification accepted.
+// Providers' tokens are a few kilobytes; the limit keeps what the parser
+// reads before checking a signature small.
+const maxTokenBytes = 16 << 10
+
+// compactToken refuses a token longer than maxTokenBytes or not in the JWS
+// compact form providers send (three dot-separated parts), before the
+// verifier parses it. The verifier also accepts the JSON form, whose
+// unprotected headers and many signatures are only more input to parse.
+func compactToken(raw string) error {
+	switch {
+	case len(raw) > maxTokenBytes:
+		return fmt.Errorf("%w: longer than %d bytes", ErrInvalidToken, maxTokenBytes)
+	case strings.Count(raw, ".") != 2 || strings.HasPrefix(strings.TrimSpace(raw), "{"):
+		return fmt.Errorf("%w: not a compact JWT", ErrInvalidToken)
+	}
+	return nil
+}
+
+// maxReasonBytes bounds the text a library error adds to a refusal: the
+// verifier's errors can quote the token, which the sender chose, and sign-in
+// logs the refusal.
+const maxReasonBytes = 160
+
+// shortReason returns err's text cut to maxReasonBytes on a rune boundary.
+func shortReason(err error) string {
+	msg := err.Error()
+	if len(msg) <= maxReasonBytes {
+		return msg
+	}
+	cut := maxReasonBytes
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "…"
 }
 
 // flexBool reads a boolean sent as true or "true": Apple sends strings.

@@ -4,6 +4,25 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Upgrading to v0.3.5
+
+**A security release: upgrade every app.** Nothing in the API, the HTTP contract or the database changes. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).
+
+```bash
+go get gorbital.dev@v0.3.5 gorbital.dev/gorbital@v0.3.5   # and each gorbital.dev/modules/... your go.mod lists
+go mod tidy
+govulncheck ./...
+```
+
+The library's modules require go-jose v4.1.9, so Go raises the app's own `// indirect` line from v4.1.4 when you upgrade them. **If you can't upgrade the library yet**, this closes the same issues on `v0.3.4` (`govulncheck` then reports nothing in a Full app):
+
+```bash
+go get github.com/go-jose/go-jose/v4@v4.1.9 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 golang.org/x/net@v0.63.0
+go mod tidy
+```
+
+Build and deploy with the latest Go patch release (1.26.11 or newer, or 1.27.4 or newer on Go 1.27).
+
 ## Upgrading to v0.3.0
 
 **Your app needs no code changes.** The library is additive: every name v0.2 apps use keeps working, `apicheck` records one changed line and no removed one, and the HTTP contract, problem codes, permission names, role names and migration versions of an existing app are unchanged. `go get gorbital.dev@v0.3.0` and its modules, and you are done.

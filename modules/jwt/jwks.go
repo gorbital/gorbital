@@ -96,7 +96,8 @@ func (s *keySet) lookup(ctx context.Context, kid string, alg jose.SignatureAlgor
 			return key, nil
 		}
 		if err == nil {
-			return jose.JSONWebKey{}, fmt.Errorf("%w: no key %q for %s", ErrInvalidToken, kid, alg)
+			// The kid is the sender's and the reason is logged: keep it short.
+			return jose.JSONWebKey{}, fmt.Errorf("%w: no key %q for %s", ErrInvalidToken, shorten(kid, maxKIDBytes), alg)
 		}
 	}
 	if err == nil {
@@ -286,3 +287,6 @@ func cacheAge(header string) time.Duration {
 	}
 	return defaultCacheAge
 }
+
+// maxKIDBytes bounds how much of an unknown "kid" a refusal quotes.
+const maxKIDBytes = 64
