@@ -47,6 +47,9 @@ func TestAddRLSCoversTheTenantColumn(t *testing.T) {
 			}
 
 			ctx := context.Background()
+			// Registered before the schema, so it runs after the schema is
+			// dropped: the role then owns no privileges.
+			t.Cleanup(func() { dropTestRole(t, dbURL, "orb_rls_policy_test") })
 			db := rlsTestSchema(t, dbURL)
 			// Stand-ins for the organisations module's tables: the two the
 			// policies leave out, and one more of its own with org_id.
@@ -54,6 +57,11 @@ func TestAddRLSCoversTheTenantColumn(t *testing.T) {
 				CREATE TABLE org_members (org_id text NOT NULL, user_id text NOT NULL);
 				CREATE TABLE org_invitations (org_id text NOT NULL, email text NOT NULL);
 				CREATE TABLE org_domains (org_id text NOT NULL, domain text NOT NULL);`)
+			if tt.column != "org_id" {
+				// A table holding both the scope's column and org_id: its
+				// policy needs both to match the connection's tenant.
+				rlsExec(t, db, fmt.Sprintf(`CREATE TABLE both_cols (%s text NOT NULL, org_id text NOT NULL, note text)`, tt.column))
+			}
 			rlsExec(t, db, gooseUp(projects))
 			rlsExec(t, db, gooseUp(readFile(t, migrations[0])))
 
@@ -98,6 +106,18 @@ func TestAddRLSCoversTheTenantColumn(t *testing.T) {
 					t.Errorf("projects visible to a connection in %q = %d, want %d", tenant, got, want)
 				}
 			}
+			if tt.column != "org_id" {
+				rlsExec(t, db, fmt.Sprintf(`
+					INSERT INTO both_cols (%s, org_id, note) VALUES ('t_a', 't_a', 'same'), ('t_a', 't_b', 'mixed');
+					GRANT SELECT ON both_cols TO orb_rls_policy_test;`, tt.column))
+				var n int
+				if err := asTenant(t, db, "t_a", "SELECT count(*) FROM both_cols", &n); err != nil {
+					t.Fatal(err)
+				}
+				if n != 1 {
+					t.Errorf("rows of both_cols visible in t_a = %d, want 1: a row must match the tenant in every column", n)
+				}
+			}
 			insert := fmt.Sprintf(`INSERT INTO projects (id, %s, created_by, name, created_at, updated_at) VALUES ('prj_4', 't_b', 'usr_a', 'Mercury', now(), now())`, tt.column)
 			if err := asTenant(t, db, "t_a", insert); err == nil {
 				t.Error("a connection in t_a inserted a project of t_b")
@@ -140,6 +160,21 @@ func rlsTestSchema(t *testing.T, dbURL string) rlsDB {
 	db := rlsDB{Conn: conn, schema: schema}
 	rlsExec(t, db, "SET search_path TO "+quoted)
 	return db
+}
+
+// dropTestRole drops a role a test created, from a connection of its own.
+func dropTestRole(t *testing.T, dbURL, role string) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Errorf("drop role %s: %v", role, err)
+	}
 }
 
 func rlsExec(t *testing.T, db rlsDB, sql string) {

@@ -263,26 +263,28 @@ func (d *devRunner) databaseConfig() portal.DatabaseConfig {
 		Open: func(ctx context.Context) (portal.Database, error) {
 			d.dbMu.Lock()
 			defer d.dbMu.Unlock()
-			if d.db != nil {
-				return d.db, nil
-			}
 			env, err := devEnv(".env")
 			if err != nil {
 				return nil, err
 			}
 			url := envValue(env, "DATABASE_URL", "")
+			if d.db != nil && d.dbURL == url {
+				return d.db, nil
+			}
+			if d.db != nil {
+				// .env changed since the connection was opened: the pages
+				// show the database DATABASE_URL names now.
+				d.db.Close()
+				d.db, d.dbURL = nil, ""
+			}
 			if url == "" {
 				return nil, errors.New("DATABASE_URL isn't set in .env")
 			}
-			client, err := pgmeta.Open(ctx, url)
+			client, err := openDatabase(ctx, url)
 			if err != nil {
 				return nil, err
 			}
-			if err := client.Ping(ctx); err != nil {
-				client.Close()
-				return nil, err
-			}
-			d.db = client
+			d.db, d.dbURL = client, url
 			return client, nil
 		},
 		NextMigrationVersion: d.nextMigrationVersion,
@@ -309,13 +311,26 @@ func (d *devRunner) sqlStore() *portal.SQLStore {
 	return portal.NewSQLStore(d.dir)
 }
 
+// openDatabase connects to url and checks that the server answers.
+func openDatabase(ctx context.Context, url string) (*pgmeta.Client, error) {
+	client, err := pgmeta.Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if err := client.Ping(ctx); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return client, nil
+}
+
 // closeDatabase releases the portal's database connection.
 func (d *devRunner) closeDatabase() {
 	d.dbMu.Lock()
 	defer d.dbMu.Unlock()
 	if d.db != nil {
 		d.db.Close()
-		d.db = nil
+		d.db, d.dbURL = nil, ""
 	}
 }
 
@@ -1169,14 +1184,15 @@ func (d *devRunner) emptyDatabase(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if raw := envValue(env, "DATABASE_URL", ""); !localDatabase(raw) {
+	raw := envValue(env, "DATABASE_URL", "")
+	if !localDatabase(raw) {
 		host, _ := remoteDatabaseHost(raw)
 		return fmt.Errorf("DATABASE_URL points at %s, which isn't on this machine: only a local database is reset", cmp.Or(host, "an unreadable address"))
 	}
 	if d.dropSchema != nil {
 		return d.dropSchema(ctx)
 	}
-	return d.dropPublicSchema(ctx)
+	return d.dropPublicSchema(ctx, raw)
 }
 
 // localDatabase reports whether a DATABASE_URL names only servers on this
@@ -1232,22 +1248,21 @@ func localHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// dropPublicSchema drops and recreates the public schema over the portal's
-// database connection.
-func (d *devRunner) dropPublicSchema(ctx context.Context) error {
-	open := d.databaseConfig().Open
-	if open == nil {
+// dropPublicSchema drops and recreates the public schema of the database at
+// url, which the caller has checked is on this machine.
+func (d *devRunner) dropPublicSchema(ctx context.Context, url string) error {
+	if !d.database {
 		return errors.New("this app has no database")
 	}
-	db, err := open(ctx)
+	// Its own connection, to the URL emptyDatabase checked: the portal's
+	// pages keep one open, which an edit to .env may have left pointing
+	// somewhere else.
+	db, err := openDatabase(ctx, url)
 	if err != nil {
 		return err
 	}
-	runner, ok := db.(portal.SQLRunner)
-	if !ok {
-		return errors.New("the database can't run SQL")
-	}
-	res, err := runner.Run(ctx, pgmeta.RunRequest{SQL: "DROP SCHEMA public CASCADE; CREATE SCHEMA public;", Mode: pgmeta.ModeCommit})
+	defer db.Close()
+	res, err := db.Run(ctx, pgmeta.RunRequest{SQL: "DROP SCHEMA public CASCADE; CREATE SCHEMA public;", Mode: pgmeta.ModeCommit})
 	if err != nil {
 		return err
 	}

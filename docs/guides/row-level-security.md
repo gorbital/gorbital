@@ -70,7 +70,17 @@ The app checks at startup and logs a warning when row-level security is on and:
 - a table has row-level security on but not forced,
 - a table with `org_id NOT NULL` has no row-level security.
 
-The last check looks for `org_id` only. In an app with a named scope, such as `merchant`, a table whose `merchant_id` is `NOT NULL` and has no row-level security is not reported; list those tables with `SELECT relname FROM pg_class WHERE relkind = 'r' AND NOT relrowsecurity` after `orb add rls`. Seeing the scope's column in this check needs a new option in the library and is planned for a minor release.
+The last check looks for `org_id` only. In an app with a named scope, such as `merchant`, a table whose `merchant_id` is `NOT NULL` and has no row-level security is not reported; list those tables after `orb add rls` with this query, which names the app's tables with a `NOT NULL merchant_id` and no row-level security:
+
+```sql
+SELECT c.relname FROM pg_class c
+JOIN pg_attribute a ON a.attrelid = c.oid
+WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+  AND a.attname = 'merchant_id' AND a.attnotnull AND NOT a.attisdropped
+  AND NOT c.relrowsecurity;
+```
+
+Seeing the scope's column in this check needs a new option in the library and is planned for a minor release.
 
 `orb doctor` reports the same, through the app's own `migrate --status --json`: `go run ./cmd/api migrate --status --json`, or `go run ./cmd/migrate --status --json` in a v0.1 app.
 

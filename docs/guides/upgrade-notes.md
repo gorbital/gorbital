@@ -44,7 +44,7 @@ Fix it with a new migration; the one that ran stays as it is.
    $$;
    ```
 
-2. Copy the file into a new migration and apply it. It is safe to run on a database that has the policies already: it replaces each `org_isolation` policy with the same one.
+2. Copy the file into a new migration and apply it. It is safe to run on a database that has the policies already: it drops each `org_isolation` policy and creates it again from the file, so a policy of that name you changed by hand is replaced too. Give your own policies other names.
 
    ```bash
    cp db/row_level_security.sql "db/migrations/$(date -u +%Y%m%d%H%M%S)_row_level_security_scope.sql"

@@ -168,9 +168,9 @@ Next:
   4. go test ./...   (the tests connect as a role without bypass)
   5. git add -A && git commit -m 'Add row-level security'
 
-Organisation resources you generate from now on get the policy in their
-migration. Code that must work across organisations, such as a maintenance
-job, uses postgres.WithoutRowLevelSecurity with a reason; migrations already do.
+Tenant resources you generate from now on get the policy in their
+migration. Code that must work across tenants, such as a maintenance job,
+uses postgres.WithoutRowLevelSecurity with a reason; migrations already do.
 `, migrateCommand(app.dir))
 	return nil
 }
@@ -186,6 +186,10 @@ const customScopeRLS = "orb add rls doesn't generate row-level security policies
 // named scope; as a migration it leaves the app's own tenant tables, the
 // one orb new generated included, without row-level security while
 // gorbital.yaml records it as on.
+//
+// It looks for the column's name in quotes anywhere in the file, so a file
+// that only mentions it in a comment passes: a guard against the file orb
+// wrote, not a parser of the app's own.
 func checkPolicyColumn(v recipes.Vocabulary, policy []byte) error {
 	if v.Column == "org_id" || bytes.Contains(policy, []byte("'"+v.Column+"'")) {
 		return nil
