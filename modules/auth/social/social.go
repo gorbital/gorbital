@@ -9,6 +9,16 @@
 // The app keeps the state, nonce and PKCE verifier of a web sign-in on the
 // server, and resolves the returned Identity to an account.
 //
+// A provider's signing keys are fetched on first use and cached. A token no
+// cached key verifies, such as one signed with a key Google or Apple has just
+// started using, fetches them again, but at most once every 30 seconds per
+// provider, so forged tokens can't make the server call the provider for
+// each one; in between, such a token is refused. Failed fetches count, so
+// if the first one fails, the provider's ID tokens and Apple's notifications
+// are refused for 30 seconds. The interval is measured with the configured
+// Now: with one that never advances, the keys are never fetched again after
+// the first fetch. A key set is read up to 1 MiB.
+//
 // Stability: stable (ADR-0015, ADR-0054).
 package social
 
@@ -167,7 +177,10 @@ type GoogleConfig struct {
 	NativeClientIDs []string
 	Endpoints       Endpoints
 	HTTPClient      *http.Client
-	Now             func() time.Time
+	// Now is the clock for token ages and for the interval between fetches
+	// of the provider's keys; nil is time.Now. With a Now that never
+	// advances, the keys are never fetched again after the first fetch.
+	Now func() time.Time
 }
 
 // Provider runs one provider's sign-ins. It is safe for concurrent use.
@@ -179,8 +192,9 @@ type Provider struct {
 	clients []string
 	secret  func(clientID string) (string, error)
 	ep      Endpoints
-	// keys verify ID tokens; nil for GitHub, which has no OpenID Connect.
-	keys     *oidc.RemoteKeySet
+	// keys verify ID tokens and Apple's notifications, fetched at most once
+	// every minKeysRefetch; nil for GitHub, which has no OpenID Connect.
+	keys     *keySet
 	client   *http.Client
 	now      func() time.Time
 	scopes   []string
@@ -211,7 +225,7 @@ func newProvider(name string, ep Endpoints, client *http.Client, now func() time
 	}
 	p := &Provider{name: name, ep: ep, client: client, now: now}
 	if name != GitHub {
-		p.keys = oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), ep.KeysURL)
+		p.keys = newKeySet(ep.KeysURL, client, now)
 	}
 	return p
 }
