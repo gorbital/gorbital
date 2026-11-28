@@ -4,6 +4,10 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Unreleased
+
+**Your app needs no code changes.** One thing changes in River's logs, which `modules/jobs` sends to the logger `jobs.WithLogger` gives it: an attribute holding a slice, map, struct or other value that would print an email address, under slog's text or JSON handler, is now logged as a string with the address replaced by `[email]`, instead of in its structured form. A value that would print no address keeps its form, so most lines are unchanged. Two placeholders can also appear: `!REDACTED: value could not be rendered`, for a value whose `Error`, `String`, `MarshalText` or `MarshalJSON` method panics or that contains itself, and `!REDACTED: group nested too deep`, for groups nested more than 16 deep. There is nothing to do unless something parses those fields of River's log lines as JSON objects or arrays; if it does, let it accept a string there too.
+
 ## Upgrading to v0.3.5
 
 **A security release: upgrade every app.** Nothing in the API or the database changes, and the HTTP contract changes in one text: when the store doesn't answer, `GET /ops/storage`'s `error` field is a fixed description instead of the driver's error, which is now in the app's log. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).

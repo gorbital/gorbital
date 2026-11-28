@@ -99,8 +99,10 @@ func redactAttrAt(a slog.Attr, depth int) slog.Attr {
 // JSONHandler with encoding/json. A failed MarshalText or Marshal counts
 // as the error text a handler would print instead. If any rendering
 // contains an address, the value is replaced with the first such
-// rendering, redacted; otherwise it is left as it is. A panic in the
-// value's methods replaces it with unrenderable.
+// rendering, redacted; otherwise it is left as it is. A value %+v can't
+// print safely (see printSafe) is always replaced: with its redacted JSON,
+// or unrenderable if that fails too. A panic in the value's methods
+// replaces it with unrenderable.
 func redactAny(x any) (s string, replace bool) {
 	defer func() {
 		if recover() != nil {
@@ -127,6 +129,16 @@ func redactAny(x any) (s string, replace bool) {
 	if b, ok := byteSlice(x); ok {
 		renderings = append(renderings, string(b))
 	}
+	if !printSafe(x) {
+		// %+v could follow a cycle until the stack overflows, which no
+		// recover catches, and so could the inner handler: don't pass x
+		// on. encoding/json detects cycles and fails instead.
+		b, err := marshalJSON(x)
+		if err != nil {
+			return unrenderable, true
+		}
+		return mail.RedactAddresses(string(b)), true
+	}
 	renderings = append(renderings, fmt.Sprintf("%+v", x))
 	if b, err := marshalJSON(x); err != nil {
 		// JSONHandler prints the error instead.
@@ -141,6 +153,113 @@ func redactAny(x any) (s string, replace bool) {
 		}
 	}
 	return "", false
+}
+
+// Bounds on printSafe's walk of a value.
+const (
+	maxWalkDepth = 64
+	maxWalkNodes = 1 << 16
+)
+
+// printSafe reports whether fmt's %+v can print x in bounded time and
+// stack: it walks x as fmt does, following the top-level pointer only,
+// and fails on a map or slice met again inside itself, or past
+// maxWalkDepth levels or maxWalkNodes values.
+func printSafe(x any) bool {
+	w := walker{budget: maxWalkNodes, onPath: map[uintptr]bool{}}
+	return w.walk(reflect.ValueOf(x), 0)
+}
+
+type walker struct {
+	budget int
+	// onPath holds the maps and slice arrays between the root and the
+	// value being walked.
+	onPath map[uintptr]bool
+}
+
+func (w *walker) walk(v reflect.Value, depth int) bool {
+	if !v.IsValid() {
+		return true
+	}
+	w.budget--
+	if w.budget < 0 || depth > maxWalkDepth {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		// fmt prints a nested pointer as an address, without following it.
+		if depth > 0 || v.IsNil() {
+			return true
+		}
+		return w.walk(v.Elem(), depth+1)
+	case reflect.Interface:
+		return w.walk(v.Elem(), depth+1)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if !w.walk(v.Field(i), depth+1) {
+				return false
+			}
+		}
+		return true
+	case reflect.Array:
+		return w.walkElems(v, depth)
+	case reflect.Slice:
+		if v.Len() == 0 {
+			return true
+		}
+		return w.enter(v.Pointer(), func() bool { return w.walkElems(v, depth) })
+	case reflect.Map:
+		if v.Len() == 0 {
+			return true
+		}
+		return w.enter(v.Pointer(), func() bool {
+			if scalar(v.Type().Key()) && scalar(v.Type().Elem()) {
+				return true
+			}
+			it := v.MapRange()
+			for it.Next() {
+				if !w.walk(it.Key(), depth+1) || !w.walk(it.Value(), depth+1) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	return true
+}
+
+// walkElems walks an array's or slice's elements, skipping elements that
+// can't refer to anything.
+func (w *walker) walkElems(v reflect.Value, depth int) bool {
+	if scalar(v.Type().Elem()) {
+		return true
+	}
+	for i := range v.Len() {
+		if !w.walk(v.Index(i), depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// enter walks the map or slice array at p with f, failing if p is already
+// on the path.
+func (w *walker) enter(p uintptr, f func() bool) bool {
+	if w.onPath[p] {
+		return false
+	}
+	w.onPath[p] = true
+	defer delete(w.onPath, p)
+	return f()
+}
+
+// scalar reports whether values of type t hold no references fmt follows.
+func scalar(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Interface, reflect.Pointer, reflect.Struct, reflect.Array, reflect.Slice, reflect.Map:
+		return false
+	}
+	return true
 }
 
 // marshalJSON encodes x as slog's JSONHandler does: without escaping <, >

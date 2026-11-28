@@ -183,6 +183,29 @@ func TestRedactingHandlerCoversNestedValues(t *testing.T) {
 		}, mail.RedactedAddress},
 		{"panicking MarshalJSON", func(l *slog.Logger) { l.Info("send", "args", panicsWithAddress{}) }, unrenderable},
 		{"Stringer on a nil pointer", func(l *slog.Logger) { l.Info("send", "to", (*nilStringer)(nil)) }, unrenderable},
+		{"map containing itself", func(l *slog.Logger) {
+			m := map[string]any{"to": address}
+			m["self"] = m
+			l.Info("send", "args", m)
+		}, unrenderable},
+		{"slice containing itself", func(l *slog.Logger) {
+			s := []any{address, nil}
+			s[1] = s
+			l.Info("send", "args", s)
+		}, unrenderable},
+		{"map containing itself, in a group after logger.With", func(l *slog.Logger) {
+			m := map[string]any{"to": address}
+			m["batch"] = []any{m}
+			l.With(slog.Group("job", "args", m)).Info("send")
+		}, unrenderable},
+		{"too many values for the walk", func(l *slog.Logger) {
+			batch := make([]any, maxWalkNodes+1)
+			for i := range batch {
+				batch[i] = "user"
+			}
+			batch[len(batch)-1] = address
+			l.Info("send", "args", batch)
+		}, mail.RedactedAddress},
 		{"groups nested past the cap", func(l *slog.Logger) {
 			a := slog.String("to", address)
 			for range maxGroupDepth + 4 {
@@ -207,6 +230,12 @@ func TestRedactingHandlerCoversNestedValues(t *testing.T) {
 			})
 		}
 	}
+}
+
+// node can point to itself; %+v prints the nested pointer as an address.
+type node struct {
+	Name string
+	Next *node
 }
 
 // recordingHandler keeps the attributes it is given, so a test can see
@@ -237,7 +266,12 @@ func (h recordingHandler) WithGroup(string) slog.Handler { return h }
 // logged, still of kind Any, so redaction doesn't change the shape of
 // River's logs.
 func TestRedactingHandlerKeepsValuesWithoutAddresses(t *testing.T) {
+	looped := &node{Name: "user 42"}
+	looped.Next = looped
+	shared := []any{"user 42"}
 	values := map[string]any{
+		"pointer loop": looped,
+		"shared slice": []any{shared, shared, map[string]any{"again": shared}},
 		"slice":        []int64{1, 2, 3},
 		"map":          map[string]string{"kind": "welcome_email"},
 		"struct":       recipient{To: "user 42"},
