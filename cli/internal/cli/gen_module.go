@@ -250,7 +250,7 @@ func genModule(ctx context.Context, app appInfo, in moduleInput, run genModuleRu
 				data.Package, data.Dir(), data.A(), data.Human)
 		}
 		if result.RowLevelSecurity {
-			fmt.Fprintf(stdout, "The migration forces row-level security on %s with the organisation policy.\n", data.Table)
+			fmt.Fprintf(stdout, "The migration forces row-level security on %s with the policy that keeps each %s's rows apart.\n", data.Table, data.ScopeName())
 		}
 	}
 	return nil

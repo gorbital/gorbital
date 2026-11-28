@@ -32,7 +32,7 @@ Only one path in the library bypasses the policies: `postgres.Migrate`, for migr
 
 2. **Policies read it**
 
-   `orb add rls` copies `db/row_level_security.sql` into a new migration. For every table with a `NOT NULL org_id` column (memberships and invitations aside, see below) it turns row-level security on, forces it so the table's owner is limited too, and adds one policy:
+   `orb add rls` copies `db/row_level_security.sql` into a new migration. For every table with a `NOT NULL org_id` column (memberships and invitations aside, see below) it turns row-level security on, forces it so the table's owner is limited too, and adds one policy. In an app with a named scope, such as `orb new --scope merchant`, it does the same for every table with a `NOT NULL` column of the scope's own, `merchant_id`, which the app's modules hold the tenant in, and that table's policy compares `merchant_id` instead; the setting is `gorbital.org_id` either way:
 
    ```sql
    CREATE POLICY org_isolation ON projects
@@ -69,6 +69,18 @@ The app checks at startup and logs a warning when row-level security is on and:
 - the role is a superuser or has `BYPASSRLS`,
 - a table has row-level security on but not forced,
 - a table with `org_id NOT NULL` has no row-level security.
+
+The last check looks for `org_id` only. In an app with a named scope, such as `merchant`, a table whose `merchant_id` is `NOT NULL` and has no row-level security is not reported; list those tables after `orb add rls` with this query, which names the app's tables with a `NOT NULL merchant_id` and no row-level security:
+
+```sql
+SELECT c.relname FROM pg_class c
+JOIN pg_attribute a ON a.attrelid = c.oid
+WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+  AND a.attname = 'merchant_id' AND a.attnotnull AND NOT a.attisdropped
+  AND NOT c.relrowsecurity;
+```
+
+Seeing the scope's column in this check needs a new option in the library and is planned for a minor release.
 
 `orb doctor` reports the same, through the app's own `migrate --status --json`: `go run ./cmd/api migrate --status --json`, or `go run ./cmd/migrate --status --json` in a v0.1 app.
 

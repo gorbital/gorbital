@@ -56,7 +56,7 @@ The second is the real defect. The first is a promise: the framework must not de
 | Option | Verdict |
 |---|---|
 | Rename both to `ScopeID` and `gorbital.scope_id` | Rejected: `OrgID` is in the stable `actor` package and is already written into every audit row; `OrgSetting` is named in row-level-security policies inside users' live databases. Renaming either changes the meaning of stored data |
-| **Keep both names and values; document them as *the scope*. New apps use `gorbital.scope_id` through `postgres.WithScope`; existing apps keep `gorbital.org_id`** | **Chosen** |
+| **Keep both names and values; document them as *the scope*. New apps use `gorbital.org_id` through `postgres.WithScope` (`postgres.ScopeSetting`, the same setting as `OrgSetting`); existing apps keep it too** | **Chosen**. *Corrected 2026-11-28:* this row said new apps use `gorbital.scope_id`; the code never did. `ScopeSetting` is `OrgSetting`, so every app, whatever its scope, sets `gorbital.org_id` |
 
 ## Decision
 
@@ -138,7 +138,7 @@ Everything below keeps working unchanged for all of v0.x, deprecated in the docu
 
 ### 7. Not configurable
 
-The database session setting for a **new** app is fixed at `gorbital.scope_id`. It is invisible to users, generated row-level-security policies depend on it, and making it a choice buys nothing but variance. `Scope.Session` is still a function, so an app may set anything it likes — but `orb new` never writes a different one.
+The database session setting for a **new** app is fixed at `gorbital.org_id` (`postgres.ScopeSetting`, the same setting existing apps use). *Corrected 2026-11-28:* this section said `gorbital.scope_id`, which the code never used. It is invisible to users, generated row-level-security policies depend on it, and making it a choice buys nothing but variance. `Scope.Session` is still a function, so an app may set anything it likes — but `orb new` never writes a different one.
 
 ## Threat model
 
@@ -147,7 +147,7 @@ The database session setting for a **new** app is fixed at `gorbital.scope_id`. 
 | Scope IDs can be probed by comparing responses | Unknown, deleted, forbidden and malformed IDs all return 404 with the same code and body. `ValidID` runs before the authorizer, so a malformed ID never reaches the app's SQL and cannot be distinguished by timing a database round trip |
 | A custom `NotFoundCode` leaks existence through a different code | The code is one string used for every one of those four cases; a scope whose `NotFoundCode` is empty fails `New` |
 | A permissive `ValidID` lets injection reach the app's query | IDs are passed as query parameters, never interpolated; `ValidID` is a narrowing, not the defence. Documented as such |
-| A hand-written authorizer returns success without checking membership | The guard verifies the returned context is acting in the requested scope, and fails closed with 500 otherwise. `byo-identity` is the worked reference, and the generated isolation tests exercise the cross-scope case |
+| A hand-written authorizer returns success without checking membership, or with more permissions than it should | The guard verifies the returned context is acting in the requested scope, and fails closed with 500 otherwise. It can't check the permissions: `orb new --scope custom`'s stub states each duty (actor kinds, membership, an API key's scopes through `auth.Principal.Restrict`, step-up), and its `authorizer_test.go` fails until the authorizer does all of them. `byo-identity` is the worked reference, and the generated isolation tests exercise the cross-scope case |
 | Row-level security is bypassed because `Session` is nil | `orb doctor` reports a scope with RLS migrations and no `Session`; `orb add rls` sets it |
 | A role gains permissions nobody reviewed | Role-to-permission grants stay in Go, declared by modules and frozen at startup. Which role a subject holds is the app's data; what a role *means* is code |
 

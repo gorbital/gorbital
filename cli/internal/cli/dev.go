@@ -186,9 +186,11 @@ type devRunner struct {
 	server     *portal.Server
 	open       func(url string) error // opens a URL in the browser; tests replace it
 	// db is the portal's connection to the app's database, opened on the
-	// first request that needs it (ADR-0067).
-	dbMu sync.Mutex
-	db   *pgmeta.Client
+	// first request that needs it (ADR-0067), and dbURL the DATABASE_URL it
+	// was opened with: a changed .env reopens it.
+	dbMu  sync.Mutex
+	db    *pgmeta.Client
+	dbURL string
 
 	// The app's state as the portal reports it (ADR-0066), guarded by mu:
 	// loop changes it, portal requests read it.

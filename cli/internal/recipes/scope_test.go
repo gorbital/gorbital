@@ -234,6 +234,79 @@ func TestCustomShipsARedTest(t *testing.T) {
 	}
 }
 
+// TestCustomScopeShipsRedAuthorizerTests checks what orb new --scope custom
+// promises about the app's only membership check: the authorizer stub
+// returns gorbital.ErrNotImplemented, its comment states every duty
+// gorbital.ScopeAuthorizer has under the functions that do them, and the
+// test beside it checks those duties, so an authorizer that skips one, such
+// as limiting an API key to its scopes, stays red. CI runs the app's tests
+// and expects internal/modules/scope, and only it, to fail.
+func TestCustomScopeShipsRedAuthorizerTests(t *testing.T) {
+	p, err := ParseProfile(AuthBasic, ScopeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := RenderTree(Templates(), TreeV03, p, Data{Name: "acme-api", Module: "example.com/acme-api", LibraryVersion: LibraryVersion, Profile: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizer := string(tree["internal/modules/scope/authorizer.go"])
+	if !strings.Contains(authorizer, "return ctx, gorbital.ErrNotImplemented") {
+		t.Errorf("the authorizer stub doesn't return gorbital.ErrNotImplemented:\n%s", authorizer)
+	}
+	for _, want := range []string{
+		"actor.From(ctx)", "auth.PrincipalFrom(ctx)", "actor.KindUser", "actor.ErrUnauthenticated",
+		"gorbital.ErrScopeNotFound", "t.catalog.PermissionsFor([]string{role}, p.MFAVerified)",
+		"p.Restrict(granted, stepUp)", "actor.With(ctx, a)", "actor.Require(ctx, permission)",
+		"actor.ErrStepUpRequired", "actor.ErrForbidden",
+	} {
+		if !strings.Contains(authorizer, want) {
+			t.Errorf("the authorizer's comment doesn't name %s", want)
+		}
+	}
+	if strings.Contains(authorizer, "actor.WithScope") {
+		t.Error("the authorizer's comment names actor.WithScope, which doesn't exist")
+	}
+	if scope := string(tree["internal/modules/scope/scope.go"]); !strings.Contains(scope, "t.catalog = p.OrgPermissions") {
+		t.Errorf("scope.go doesn't give the authorizer the scope's catalog:\n%s", scope)
+	}
+	test := string(tree["internal/modules/scope/authorizer_test.go"])
+	for _, want := range []string{
+		"func TestAuthorizerIsImplemented(", "func TestAuthorizerChecksMembership(",
+		"func TestAuthorizerRestrictsAPIKeys(", "func TestAuthorizerRequiresTheSecondFactor(",
+		"gorbital.ErrScopeNotFound", "actor.ErrStepUpRequired", "gorbitaltest.APIKey(",
+		"INSERT INTO " + p.ScopeMembersTable() + " (" + p.Vocabulary().Column + ", user_id, role)",
+	} {
+		if !strings.Contains(test, want) {
+			t.Errorf("authorizer_test.go has no %s", want)
+		}
+	}
+}
+
+// TestRowLevelSecurityFollowsTheScopeColumn: the policy file of an app with
+// a named scope picks its tables by the scope's column as well as org_id,
+// and an organisations app's is the file every v0.2 and v0.3 organisation
+// app has, which picks them by org_id.
+func TestRowLevelSecurityFollowsTheScopeColumn(t *testing.T) {
+	for scope, want := range map[string]string{
+		DefaultScopeName: "a.attname = 'org_id' AND a.attnotnull",
+		"merchant":       "a.attname IN ('merchant_id', 'org_id') AND a.attnotnull",
+		"clinic":         "a.attname IN ('clinic_id', 'org_id') AND a.attnotnull",
+	} {
+		p, err := ParseProfile(AuthBasic, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := RenderTree(Templates(), TreeV03, p, Data{Name: "acme-api", Module: "example.com/acme-api", LibraryVersion: LibraryVersion, Profile: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if policy := string(tree[RowLevelSecurityPath]); !strings.Contains(policy, want) {
+			t.Errorf("--scope %s: %s doesn't pick tables by %q:\n%s", scope, RowLevelSecurityPath, want, policy)
+		}
+	}
+}
+
 // TestPublicReadsAreOpenAndWritesAreNot checks the two halves of --scope
 // public: guard.Public() on the reads, the write permission on the writes,
 // no ownership column, and the comment the next reader of the module needs.

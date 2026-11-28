@@ -7,6 +7,7 @@ import (
 
 	"gorbital.dev/actor"
 	"gorbital.dev/gorbital"
+	"gorbital.dev/modules/auth"
 	"gorbital.dev/modules/postgres"
 )
 
@@ -50,20 +51,33 @@ func ExampleScopeRole() {
 // members is a scope authorizer over the app's own membership table.
 type members map[string]string // "merchant/user" → role
 
+// grants is what each merchant role may do. An app's authorizer reads it
+// from the scope's catalog instead (Platform.OrgPermissions and
+// auth.Catalog.PermissionsFor), which also holds back the permissions of
+// roles that need a second factor.
+var grants = map[string][]string{
+	"owner":   {"orders.order.read", "orders.order.refund"},
+	"manager": {"orders.order.read"},
+	"courier": {"orders.order.read"},
+}
+
 func (m members) AuthorizeScope(ctx context.Context, scopeID, permission string) (context.Context, error) {
 	a, ok := actor.From(ctx)
-	if !ok {
+	if !ok || a.Kind != actor.KindUser {
+		// Members are signed-in users: not jobs, not the system.
 		return ctx, actor.ErrUnauthenticated
 	}
 	role, member := m[scopeID+"/"+a.ID]
 	if !member {
 		return ctx, gorbital.ErrScopeNotFound
 	}
-	if role != "owner" && permission == "orders.order.refund" {
-		return ctx, actor.ErrForbidden
-	}
-	a.OrgID, a.Permissions = scopeID, []string{permission}
-	return actor.With(ctx, a), nil
+	// A request with an API key keeps only the role's permissions its
+	// scopes include.
+	p, _ := auth.PrincipalFrom(ctx)
+	a.OrgID = scopeID
+	a.Permissions, a.StepUp = p.Restrict(grants[role], nil)
+	ctx = actor.With(ctx, a)
+	return ctx, actor.Require(ctx, permission)
 }
 
 func ExampleScopeAuthorizer() {
@@ -73,6 +87,9 @@ func ExampleScopeAuthorizer() {
 	}
 	ada := actor.With(context.Background(), actor.Actor{Kind: actor.KindUser, ID: "usr_ada"})
 	bo := actor.With(context.Background(), actor.Actor{Kind: actor.KindUser, ID: "usr_bo"})
+	adaKey := auth.WithPrincipal(context.Background(), auth.Principal{
+		UserID: "usr_ada", APIKeyID: "key_1", Scopes: []string{"orders.order.read"},
+	})
 
 	ctx, err := authorizer.AuthorizeScope(ada, "mch_1", "orders.order.refund")
 	a, _ := actor.From(ctx)
@@ -83,10 +100,15 @@ func ExampleScopeAuthorizer() {
 
 	_, err = authorizer.AuthorizeScope(ada, "mch_2", "orders.order.read")
 	fmt.Println(err)
+
+	// Ada's read-only key can't refund, though her role can.
+	_, err = authorizer.AuthorizeScope(adaKey, "mch_1", "orders.order.refund")
+	fmt.Println(err)
 	// Output:
 	// mch_1 <nil>
 	// actor: permission denied
 	// gorbital: scope not found
+	// actor: permission denied
 }
 
 func ExampleWithScope() {

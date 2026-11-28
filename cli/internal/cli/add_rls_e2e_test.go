@@ -20,13 +20,19 @@ import (
 // organisation resource generated afterwards carries the policy; and the
 // app's own tests, which connect as a role without bypass, pass with every
 // policy in place. Set ORB_E2E=1 and GORBITAL_TEST_DATABASE_URL to run it.
+//
+// The merchant case is an app whose named scope keeps the tenant in
+// merchant_id: the same holds for its tables.
 func TestAddRLS(t *testing.T) {
 	for _, layout := range []string{recipes.LayoutV01, recipes.LayoutV02} {
-		t.Run(layout, func(t *testing.T) { testAddRLS(t, layout) })
+		t.Run(layout, func(t *testing.T) { testAddRLS(t, layout, "") })
 	}
+	t.Run("merchant", func(t *testing.T) { testAddRLS(t, recipes.LayoutV02, "merchant") })
 }
 
-func testAddRLS(t *testing.T, layout string) {
+// testAddRLS runs the test on an app of layout; scope, when set, is the
+// named scope of an app on gorbital.Main.
+func testAddRLS(t *testing.T, layout, scope string) {
 	adminURL := os.Getenv("GORBITAL_TEST_DATABASE_URL")
 	if os.Getenv("ORB_E2E") == "" || adminURL == "" {
 		t.Skip("set ORB_E2E=1 and GORBITAL_TEST_DATABASE_URL to run the end-to-end test")
@@ -42,7 +48,11 @@ func testAddRLS(t *testing.T, layout string) {
 	if layout == recipes.LayoutV01 {
 		dir = writeV01App(t, work, "rls-api", recipes.TenancyMulti, repo)
 	} else {
-		if code, _, errOut := runOrb(t, "new", "rls-api", "--local", repo, "--no-git", "--json", "--preset", "full", "--tenancy", "multi"); code != 0 {
+		shape := []string{"--preset", "full", "--tenancy", "multi"}
+		if scope != "" {
+			shape = []string{"--auth", "basic", "--scope", scope}
+		}
+		if code, _, errOut := runOrb(t, append([]string{"new", "rls-api", "--local", repo, "--no-git", "--json"}, shape...)...); code != 0 {
 			t.Fatalf("orb new = %d: %s", code, errOut)
 		}
 		dir = filepath.Join(work, "rls-api")
@@ -83,10 +93,14 @@ func testAddRLS(t *testing.T, layout string) {
 	// An existing database with data in two organisations.
 	tool("createdb", adminURL, "orb_e2e_rls")
 	tool("migrate", dbURL)
+	column := "org_id"
+	if scope != "" {
+		column = scope + "_id"
+	}
 	tool("exec", dbURL, `
 		INSERT INTO orgs (id, name, created_by, created_at, updated_at) VALUES
 			('org_a', 'A', 'usr_a', now(), now()), ('org_b', 'B', 'usr_b', now(), now());
-		INSERT INTO projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+		INSERT INTO projects (id, `+column+`, created_by, name, created_at, updated_at) VALUES
 			('prj_1', 'org_a', 'usr_a', 'Apollo', now(), now()),
 			('prj_2', 'org_a', 'usr_a', 'Gemini', now(), now()),
 			('prj_3', 'org_b', 'usr_b', 'Apollo', now(), now());
@@ -116,7 +130,7 @@ func testAddRLS(t *testing.T, layout string) {
 	}
 	for org, want := range map[string]string{"org_a": "2", "org_b": "1", "": "0"} {
 		if got := tool("query", asRole(org), "SELECT count(*)::text FROM projects"); got != want {
-			t.Errorf("projects without an org_id filter as the app's role in %q = %s, want %s", org, got, want)
+			t.Errorf("projects without a %s filter as the app's role in %q = %s, want %s", column, org, got, want)
 		}
 	}
 
