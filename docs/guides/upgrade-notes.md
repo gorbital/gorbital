@@ -4,6 +4,16 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Upgrading to the next release
+
+Not released yet: this is what `main` holds. The next release is a minor version, because it adds API.
+
+### The scope column in row-level security checks
+
+An app with a named scope (`orb new --scope merchant`) keeps its tenant's ID in its own column, such as `merchant_id`, and the row-level security checks didn't know it: a `merchant_id` table without a policy went unreported. Tell them the column with the new `gorbital.Scope.Column` ([ADR-0094](../adr/0094-row-level-security-checks-know-the-scope-column.md)): add `Column: "merchant_id",` (your column) to the `gorbital.Scope` in the `gorbital.WithScopeWords` call in `cmd/api/main.go`, which `orb upgrade` does when you haven't edited the call. A `--scope custom` app sets it in `Scope()` in `internal/modules/scope/scope.go`, if its tenant tables share a column.
+
+With it, `orb doctor` names the tenant tables the policies never reached, and once any table has row-level security the app warns at startup about one without it. Organisation apps change nothing: `org_id` always counts.
+
 ## Upgrading to v0.3.6
 
 **A security release: upgrade every app.** It fixes or documents what the [internal review of the v0.3 diff](../security/2026-11-v0.3-internal-review.md) found. Nothing in the library's API changes, and the library adds no migration. Most apps need only the library:

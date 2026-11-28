@@ -4,6 +4,19 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
+## Unreleased
+
+The next release from `main` is a minor version: it adds API.
+
+### Added
+
+- **`gorbital.Scope.Column`**: the column an app's own tenant tables hold the scope ID in, such as `merchant_id`. The row-level security checks at startup and in `migrate --status` count a table with it `NOT NULL`, as well as one with `org_id`, as a table the policies should cover. Empty keeps `org_id` only. `orb new --scope <name>` sets it in `gorbital.WithScopeWords`, and `--scope custom` in `Scope()` ([ADR-0094](docs/adr/0094-row-level-security-checks-know-the-scope-column.md)).
+- **`postgres.CheckRowLevelSecurityFor(ctx, db, columns...)`**: `CheckRowLevelSecurity` that also counts tables with one of `columns` as tenant tables, so `Unprotected` lists them when their row-level security is off.
+
+### Fixed
+
+- **Nothing warned about a named scope's tables without row-level security.** The startup warning, `migrate --status` and `orb doctor` counted only tables with `org_id NOT NULL` as tenant tables, so in an app created with `orb new --scope merchant` a `merchant_id` table without a policy went unreported, which v0.3.6's notes said. They now also count the column `gorbital.Scope.Column` names, and `migrate --status` lists the tenant tables without row-level security even when no table has it. `orb doctor` warns about those tables in an app whose `gorbital.yaml` says `rls: true`; the startup warning can't, since row-level security is optional and a table without it is then the normal state. Existing apps with a named scope add `Column` themselves: see the [upgrade notes](docs/guides/upgrade-notes.md#the-scope-column-in-row-level-security-checks).
+
 ## v0.3.6 (2026-11-28)
 
 ### Security

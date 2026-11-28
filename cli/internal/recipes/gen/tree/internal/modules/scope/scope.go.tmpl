@@ -43,7 +43,11 @@ func Scope() gorbital.Scope {
 		Name:         "⟦.Profile.Vocabulary.Name⟧",
 		PathParam:    "⟦.Profile.Vocabulary.PathParam⟧",
 		NotFoundCode: "⟦.Profile.Vocabulary.NotFoundCode⟧",
-		ValidID:      ValidID,
+		// The column the app's tables hold the ⟦.Profile.Vocabulary.Name⟧ ID in. With
+		// row-level security on, start-up and migrate --status warn about a
+		// table holding it that has no policy.
+		Column:  "⟦.Profile.Vocabulary.Column⟧",
+		ValidID: ValidID,
 		Roles: []gorbital.ScopeRole{
 ⟦- range .Profile.Vocabulary.ScopeRoles⟧
 			{Name: Role⟦.Ident⟧, Description: "Decide what ⟦.Name⟧ may do, in scope.go"},
