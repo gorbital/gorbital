@@ -84,11 +84,13 @@ Run "orb <command> -h" for a command's flags.
 
 // minimumGo is the oldest Go release orb should be built with. orb writes
 // apps' files through os.Root so no path or symlink escapes the app (ADR-0029,
-// threat 3); Go 1.26.5 is the first 1.26 release with every os.Root escape
-// fixed (GO-2026-4602, GO-2026-4864, GO-2026-4970). go.mod keeps go 1.26.0
-// (ADR-0015), so go install accepts older toolchains: orb version and orb
-// doctor warn instead.
-const minimumGo = "1.26.5"
+// threat 3), which needs Go 1.26.5 (GO-2026-4602, GO-2026-4864,
+// GO-2026-4970), and the Dev Portal is an HTTP server on loopback, whose
+// net/http, crypto/tls and crypto/x509 fixes run to Go 1.26.11 (GO-2026-6859
+// the latest). go.mod keeps go 1.26.0 (ADR-0015), so go install accepts older
+// toolchains: orb version and orb doctor warn instead. Raise it when a Go
+// patch release fixes something orb calls.
+const minimumGo = "1.26.11"
 
 // toolchainWarning returns a warning when goVersion, as runtime.Version
 // reports it, is a Go release older than minimumGo, and "" otherwise,

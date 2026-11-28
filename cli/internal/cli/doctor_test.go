@@ -249,11 +249,13 @@ func TestDoctorOnAMinimalApp(t *testing.T) {
 }
 
 // TestToolchainWarning: orb built with a Go release that lacks the os.Root
-// fixes warns (CLI-7); newer releases and development toolchains don't.
+// or net/http fixes warns (CLI-7); newer releases and development toolchains
+// don't.
 func TestToolchainWarning(t *testing.T) {
 	for version, warns := range map[string]bool{
-		"go1.26.0": true, "go1.26.4": true, "go1.26rc1": true, "go1.26.5": false, "go1.26.8": false,
-		"go1.27.0": false, "go1.27rc2": false, "go1.26.5 X:boringcrypto": false, "devel go1.27-abcdef": false,
+		"go1.26.0": true, "go1.26.4": true, "go1.26rc1": true, "go1.26.5": true, "go1.26.10": true,
+		"go1.26.11": false, "go1.26.12": false, "go1.27.0": false, "go1.27rc2": false,
+		"go1.26.5 X:boringcrypto": true, "go1.26.11 X:boringcrypto": false, "devel go1.27-abcdef": false,
 	} {
 		if got := toolchainWarning(version); (got != "") != warns || warns && !strings.Contains(got, version) {
 			t.Errorf("toolchainWarning(%q) = %q, want a warning: %v", version, got, warns)

@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -424,7 +425,25 @@ func sharedAudience(got, allowed []string) string {
 }
 
 func invalid(err error) error {
-	return fmt.Errorf("%w: %v", ErrInvalidToken, err) //nolint:errorlint // the library's errors aren't API
+	return fmt.Errorf("%w: %s", ErrInvalidToken, shortReason(err))
+}
+
+// maxReasonBytes bounds the text a library error adds to a refusal: the
+// verifier's errors can quote the token, which the sender chose, and sign-in
+// logs the refusal.
+const maxReasonBytes = 160
+
+// shortReason returns err's text cut to maxReasonBytes on a rune boundary.
+func shortReason(err error) string {
+	msg := err.Error()
+	if len(msg) <= maxReasonBytes {
+		return msg
+	}
+	cut := maxReasonBytes
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "…"
 }
 
 // flexBool reads a boolean sent as true or "true": Apple sends strings.

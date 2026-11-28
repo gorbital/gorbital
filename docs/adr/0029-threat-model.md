@@ -82,7 +82,7 @@ Owner: project maintainer. Each accepted risk is recorded here with a review dat
 | `/ops/releases` lists instance host names | 31 | Operator-only with 2FA; identifies instances during rollouts | Before 2.0, or when `/ops` gains a less trusted role |
 | Run-now, retry, cancel, pause and resume have no history table; a failed audit write leaves only a log line | 29 | Transactional audit writes would let an audit outage block incident response | With the external review |
 | `/version` shows the version, Go version and commit | 38 | Public by design for release tracking; can be blocked at the load balancer | With the external review |
-| `go 1.26.0` directive kept, below the release with every `os.Root` fix | 3 | ADR-0015 sets the minimum Go version; `orb` warns below 1.26.5, CI and releases use the latest patch | Each Go minor release |
+| `go 1.26.0` directive kept, below the release with every `os.Root` fix | 3 | ADR-0015 sets the minimum Go version; `orb` warns below 1.26.11, CI and releases use the latest patch | Each Go minor release |
 | Response-time floor can be exceeded by a slow database, showing timing differences again | 12 | The floor covers normal load; per-address limits bound probing | With the external review |
 | No per-recipient invitation limit | 35 | Per-user limits on verified accounts bound each attacker account | When invitation volume is observed in production |
 | A request running longer than the 5-minute idempotency lock can run twice; stored responses keep personal data up to `idempotency.retention` | 41 | Longer locks would block legitimate retries after a crash; retention is bounded to 7 days and cleaned hourly | When long-running POST endpoints appear |
@@ -188,7 +188,7 @@ Reviewed against the code for v0.2's definition of done (rows 12, 13, 19, 23 and
 | # | Status after the review |
 |---|---|
 | 2 Template injection | Done: lock and manifest inputs validated before rendering (CLI-4; `TestReadLockRejects`, `TestReadManifestRejectsInvalidInputs`) |
-| 3 Writes outside project | Done: `orb version` and `orb doctor` warn when `orb` was built with Go older than 1.26.5 (CLI-7; `TestToolchainWarning`); the `go 1.26.0` directive is accepted |
+| 3 Writes outside project | Done: `orb version` and `orb doctor` warn when `orb` was built with Go older than 1.26.11 (CLI-7; `TestToolchainWarning`); the `go 1.26.0` directive is accepted |
 | 7 Compromised CLI release | Ready: release job needs approval in the `release` environment, builds only commits on `main`, without caches, and runs the CLI tests first; `CODEOWNERS` covers release-critical files; signature and provenance verification in the CLI guide (CLI-6). **Open, maintainer action:** create the `release` environment with required reviewers and the tag ruleset; not run on GitHub Actions yet |
 | 9 GitHub token theft | Done for this repository; generated apps ship no CI (corrected, CLI-8) |
 | 10 Secrets committed or shipped | Partly done: templates built from git's file set (CLI-1; `TestSkippedLocalEnvironmentFiles`, `TestRunLeavesGitIgnoredFilesOut`); `orb add mail` makes `.env` 0600 (CLI-2; `TestAddMailMakesAnExistingEnvPrivate`); gitleaks only in this repository's CI |

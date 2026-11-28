@@ -4,6 +4,15 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
+## Unreleased
+
+### Security
+
+- **A token carrying its own key cost the server up to half a second of CPU to refuse, before any signature check** (GHSA-mgcc-cww5-fp2q, High, in go-jose). `modules/jwt` and Google and Apple sign-in parse a token with go-jose, which up to v4.1.5 read a `jwk` header and validated any private RSA parameters in it at a cost cubic in the key size: an 11 KB token, under `MaxTokenBytes`, took 526 ms to refuse, so a handful of requests a second could keep a core busy without signing in. Every module and every `orb new` template now requires go-jose v4.1.9, which refuses private parameters and moduli over 4096 bits while reading the header. The same release fixes GHSA-vvm8 and GHSA-4w3g. `TestVerifyEmbeddedJWK` fails if a module falls back to a vulnerable version, and checks that a token signed by the key in its own header is refused.
+- **The refusal could also write the attacker's key to your logs.** go-jose quoted the whole header in its error, and Google and Apple sign-in log refusals at warning level, so each such token added about 10 KB to the log. `modules/jwt` and `modules/auth/social` now cut the library's reason to 160 bytes.
+- **OpenTelemetry v1.47.0** (GO-2026-6974, attribute limits not applied; GO-2026-6975, baggage parsing), with its exporters and instrumentation (`otelhttp` and `runtime` v0.72.0, the Prometheus exporter v0.69.0), and **golang.org/x/net v0.63.0**. `govulncheck` reports nothing in any module.
+- **`orb version` and `orb doctor` warn when `orb` was built with Go older than 1.26.11**, the release with the latest `net/http`, `crypto/tls` and `crypto/x509` fixes the Dev Portal server needs; it was 1.26.5. The `go 1.26.0` directive is unchanged.
+
 ## v0.3.4 (2026-09-23)
 
 ### Added

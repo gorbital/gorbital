@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-jose/go-jose/v4"
 	josejwt "github.com/go-jose/go-jose/v4/jwt"
@@ -323,7 +324,9 @@ func (a *Authenticator) Verify(ctx context.Context, token string) (Claims, error
 	}
 	tok, err := josejwt.ParseSigned(token, a.algorithms)
 	if err != nil {
-		return Claims{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		// The parser's errors can quote the token's header, which the
+		// sender chose; the reason is logged, so keep it short.
+		return Claims{}, fmt.Errorf("%w: %s", ErrInvalidToken, shortReason(err))
 	}
 	if len(tok.Headers) != 1 {
 		return Claims{}, fmt.Errorf("%w: expected one signature", ErrInvalidToken)
@@ -510,4 +513,20 @@ func bearerToken(r *http.Request) (string, bool) {
 	}
 	token = strings.TrimSpace(token)
 	return token, token != ""
+}
+
+// maxReasonBytes bounds the text a library error adds to a refusal.
+const maxReasonBytes = 160
+
+// shortReason returns err's text cut to maxReasonBytes on a rune boundary.
+func shortReason(err error) string {
+	msg := err.Error()
+	if len(msg) <= maxReasonBytes {
+		return msg
+	}
+	cut := maxReasonBytes
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "…"
 }
