@@ -93,13 +93,23 @@ func New(opts ...Option) *Authenticator {
 // a malformed, unknown or wrong API key counts against the
 // auth.api_key_failures_per_minute limit of its network.
 //
+// API keys are authenticated only when the app serves [MethodAPIKeys]. In
+// an app that doesn't, a bearer token shaped like an API key passes on
+// without an actor, as an unknown token does, without reading the keys
+// table: keys created while the method was on, a user's or a service
+// account's, open nothing.
+//
 // gorbital.New calls it after [Authenticator.Setup]; it panics before.
 func (a *Authenticator) Middleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	svc := a.service()
 	if svc == nil {
 		panic("authhttp: Middleware called before Setup: pass the Authenticator to gorbital.WithAuth")
 	}
-	return authlib.Middleware(svc, authlib.WithCookieName(authlib.DefaultCookieName), authlib.WithLogger(logger), authlib.WithAPIKeys(svc))
+	opts := []authlib.MiddlewareOption{authlib.WithCookieName(authlib.DefaultCookieName), authlib.WithLogger(logger)}
+	if a.opts.has(MethodAPIKeys) {
+		opts = append(opts, authlib.WithAPIKeys(svc))
+	}
+	return authlib.Middleware(svc, opts...)
 }
 
 // CheckConfig checks what sign-in needs its own packages for, which
