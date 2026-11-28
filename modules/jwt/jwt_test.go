@@ -3,6 +3,8 @@ package jwt
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -260,6 +263,68 @@ func mustJSON(v any) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// TestJWKSSizeLimit attacks the JWKS fetch with an oversized response: a
+// valid key set padded past maxJWKSBytes (1 MiB) must be refused for its
+// size, not parsed, while the same set padded to exactly the limit loads.
+// The padding is whitespace, so the oversized document is valid JSON and
+// only the size check can refuse it.
+func TestJWKSSizeLimit(t *testing.T) {
+	testKeys()
+	c := newClock()
+	set := `{"keys":[` + mustJSON(publicJWK(rsaKey, "rsa-1", "RS256")) + `]}`
+	tests := []struct {
+		name    string
+		size    int
+		wantErr string // empty: loads
+	}{
+		{"exactly the limit", maxJWKSBytes, ""},
+		{"one byte over the limit", maxJWKSBytes + 1, "larger than"},
+		{"far over the limit", 4 * maxJWKSBytes, "larger than"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newIDP(t)
+			p.raw = set + strings.Repeat(" ", tt.size-len(set))
+			_, err := New(context.Background(), Config{Issuer: testIssuer, Audiences: []string{testAudience}, JWKSURL: p.url()}, WithClock(c.Now))
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("New() with a %d-byte JWKS error = %v, want it to load", tt.size, err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("New() with a %d-byte JWKS error = %v, want %q", tt.size, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestJWKSKeyLimit attacks the JWKS fetch with more than maxKeys (100)
+// usable keys. ADR-0085 says "at most 100": the set is not refused, but
+// keys after the 100th are never loaded, so a token signed with the 101st
+// key is invalid while one signed with the 100th verifies.
+func TestJWKSKeyLimit(t *testing.T) {
+	testKeys()
+	c := newClock()
+	privs := make([]ed25519.PrivateKey, maxKeys+1)
+	jwks := make([]jose.JSONWebKey, maxKeys+1)
+	for i := range privs {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		privs[i], jwks[i] = priv, publicJWK(priv, "ed-"+strconv.Itoa(i+1), "EdDSA")
+	}
+	a := newAuthenticator(t, newIDP(t, jwks...), c, Config{Algorithms: []string{"EdDSA"}})
+	ctx := context.Background()
+
+	last := maxKeys - 1
+	if _, err := a.Verify(ctx, sign(t, privs[last], jwks[last].KeyID, jose.EdDSA, claims(c.Now()))); err != nil {
+		t.Errorf("Verify(key %d of %d) error = %v, want valid", last+1, len(jwks), err)
+	}
+	over := maxKeys
+	if _, err := a.Verify(ctx, sign(t, privs[over], jwks[over].KeyID, jose.EdDSA, claims(c.Now()))); !errors.Is(err, ErrInvalidToken) || !strings.Contains(err.Error(), "no key") {
+		t.Errorf("Verify(key %d of %d) error = %v, want ErrInvalidToken: no key", over+1, len(jwks), err)
+	}
 }
 
 func TestKeyRotation(t *testing.T) {
