@@ -77,12 +77,35 @@ func TestVerifyEmbeddedJWK(t *testing.T) {
 		return token
 	}()
 
+	// The positive control: the provider's own token with the provider's
+	// public key embedded verifies, so the refusal above is the signature
+	// check against the provider's key, not the header being refused.
+	embeddedByProvider := func() string {
+		opts := (&jose.SignerOptions{EmbedJWK: true}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), "rsa-1")
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: rsaKey}, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := josejwt.Signed(signer).Claims(claims(now)).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}()
+	if _, err := a.Verify(context.Background(), embeddedByProvider); err != nil {
+		t.Fatalf("Verify(the provider's token with its key embedded) = %v; want valid", err)
+	}
+	// An unknown kid the sender made 11 KB long: the refusal quotes it, and
+	// the middleware logs the refusal.
+	longKID := sign(t, rsaKey, strings.Repeat("k", 11<<10), jose.RS256, claims(now))
+
 	for _, tt := range []struct {
 		name, token, reason string
 	}{
 		{"private RSA parameters in the jwk header", privateKey, "private parameters"},
 		{"16384-bit modulus in the jwk header", oversized, "unsupported key type"},
-		{"signed by the key in its own jwk header", selfSigned, "invalid token"},
+		{"signed by the key in its own jwk header", selfSigned, "error in cryptographic primitive"},
+		{"an 11 KB kid", longKID, "no key"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if len(tt.token) > MaxTokenBytes {

@@ -519,14 +519,17 @@ func bearerToken(r *http.Request) (string, bool) {
 const maxReasonBytes = 160
 
 // shortReason returns err's text cut to maxReasonBytes on a rune boundary.
-func shortReason(err error) string {
-	msg := err.Error()
-	if len(msg) <= maxReasonBytes {
-		return msg
+func shortReason(err error) string { return shorten(err.Error(), maxReasonBytes) }
+
+// shorten returns s cut to at most n bytes on a rune boundary, marked "…"
+// when cut.
+func shorten(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	cut := maxReasonBytes
-	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return msg[:cut] + "…"
+	return s[:cut] + "…"
 }

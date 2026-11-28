@@ -143,6 +143,9 @@ func (p *Provider) AppleNotification(ctx context.Context, payload string) (Notif
 	if p.name != Apple {
 		return Notification{}, fmt.Errorf("%w: notifications come from Apple", ErrInvalidConfig)
 	}
+	if err := compactToken(payload); err != nil {
+		return Notification{}, err
+	}
 	body, err := p.keys.VerifySignature(ctx, payload)
 	if err != nil {
 		return Notification{}, invalid(err)

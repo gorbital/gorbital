@@ -24,3 +24,32 @@ func TestInvalidKeepsTheReasonShort(t *testing.T) {
 		t.Errorf("invalid() = %q; want a short reason kept whole", short)
 	}
 }
+
+// TestCompactTokenRefusesWhatProvidersDontSend: an ID token or Apple
+// notification over maxTokenBytes, or in the JWS JSON form, is refused
+// before the verifier parses it. The JSON form carries unprotected headers
+// and up to 32 signatures, each more input to parse without a signature
+// check, and Apple's endpoint limited its payload in characters, so a
+// multi-byte payload reached the verifier at four times the limit.
+func TestCompactTokenRefusesWhatProvidersDontSend(t *testing.T) {
+	for _, tt := range []struct {
+		name, raw string
+		ok        bool
+	}{
+		{"compact", "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", true},
+		{"at the limit", strings.Repeat("a", maxTokenBytes-2) + "..", true},
+		{"one byte over", strings.Repeat("a", maxTokenBytes-1) + "..", false},
+		{"under the limit in characters, over it in bytes", strings.Repeat("é", maxTokenBytes/2) + "..", false},
+		{"JSON serialization", `{"payload":"e30","signatures":[{"protected":"e30","signature":"c2ln"}]}`, false},
+		{"JSON with leading space", ` {"payload":"a.b.c"}`, false},
+		{"two parts", "a.b", false},
+		{"JWE shape", "a.b.c.d.e", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := compactToken(tt.raw)
+			if tt.ok != (err == nil) || err != nil && !errors.Is(err, ErrInvalidToken) {
+				t.Errorf("compactToken() = %v; want accepted: %v", err, tt.ok)
+			}
+		})
+	}
+}
