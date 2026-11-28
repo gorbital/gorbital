@@ -13,7 +13,7 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 | Serves `MethodAPIKeys`: no `Methods` call, or one that names it (`orb new --auth full`) | Nothing. Its keys work as before |
 | Imports `gorbital.dev/gorbital/authhttp` from the library, with a `Methods` call that leaves `MethodAPIKeys` out | `go get gorbital.dev/gorbital@<release>` with the release that carries the fix, then `go mod tidy` |
 | Has its own copy of sign-in in `internal/modules/auth`, as `orb new` writes it since v0.2.1, whose `options.go` declares `Methods` | Make the change by hand. **`orb upgrade` doesn't bring it**: `gorbital.lock` records the module as ejected, the app's own code, and upgrades never change ejected modules; once `go.mod` requires a library release with the fix, `orb doctor` warns that the library's `authhttp` changed since the copy. In `internal/modules/auth/authhttp.go`, replace the last line of `Middleware` with the block below |
-| Has its own copy without `Methods`, made before v0.3.0, or is on the v0.1 layout | Nothing: those apps serve every method |
+| Has its own copy whose `options.go` declares no `Methods`, or is on the v0.1 layout | Nothing: those apps serve every method |
 
 ```go
 	opts := []authlib.MiddlewareOption{authlib.WithCookieName(authlib.DefaultCookieName), authlib.WithLogger(logger)}
