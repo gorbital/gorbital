@@ -1118,7 +1118,7 @@ WithJobTimeout sets the time a job without a definition may run. Default: River'
 func WithLogger(logger *slog.Logger) Option
 ```
 
-WithLogger sets the logger for job failures and River's own messages. Email addresses in their messages and attributes are redacted. Default: discard.
+WithLogger sets the logger for job failures and River's own messages. Email addresses in their messages and attributes are redacted, at any depth: in groups, and in slices, maps, structs and other values as a text or JSON handler would print them. A value that would print an address is logged as a redacted string instead. Default: discard.
 
 *Since `v0.1.0`*
 

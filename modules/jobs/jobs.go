@@ -102,8 +102,10 @@ func WithDefinitions(defs *Definitions) Option {
 }
 
 // WithLogger sets the logger for job failures and River's own messages.
-// Email addresses in their messages and attributes are redacted. Default:
-// discard.
+// Email addresses in their messages and attributes are redacted, at any
+// depth: in groups, and in slices, maps, structs and other values as a
+// text or JSON handler would print them. A value that would print an
+// address is logged as a redacted string instead. Default: discard.
 func WithLogger(logger *slog.Logger) Option {
 	return optionFunc(func(o *options) { o.logger = logger })
 }

@@ -2,8 +2,12 @@ package jobs
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,11 +49,222 @@ func TestRedactingHandlerCoversDerivedLoggersAndGroups(t *testing.T) {
 		{"logger.WithGroup then With", func(l *slog.Logger) { l.WithGroup("river").With("to", address).Info("send") }},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var out bytes.Buffer
-			tt.log(slog.New(redactingHandler{inner: slog.NewJSONHandler(&out, nil)}))
-			if strings.Contains(out.String(), address) || !strings.Contains(out.String(), mail.RedactedAddress) {
-				t.Errorf("logged %s, want the address replaced with %s", out.String(), mail.RedactedAddress)
+		for _, inner := range innerHandlers {
+			t.Run(tt.name+"/"+inner.name, func(t *testing.T) {
+				var out bytes.Buffer
+				tt.log(slog.New(redactingHandler{inner: inner.new(&out)}))
+				if strings.Contains(out.String(), address) || !strings.Contains(out.String(), mail.RedactedAddress) {
+					t.Errorf("logged %s, want the address replaced with %s", out.String(), mail.RedactedAddress)
+				}
+			})
+		}
+	}
+}
+
+// innerHandlers are the handlers an app is likely to give WithLogger; they
+// render values of kind Any differently (%+v and MarshalText, encoding/json).
+var innerHandlers = []struct {
+	name string
+	new  func(w io.Writer) slog.Handler
+}{
+	{"text", func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, nil) }},
+	{"json", func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, nil) }},
+}
+
+// The types below hide an address from one rendering of a value or
+// another, so each of redactAny's renderings has a case only it catches.
+
+// jsonOnly shows an address only to encoding/json: %+v prints {}.
+type jsonOnly struct{}
+
+func (jsonOnly) MarshalJSON() ([]byte, error) {
+	return []byte(`{"to":"ada` + "@" + `example.com"}`), nil
+}
+
+// textOnly shows an address only through MarshalText, which both handlers
+// use.
+type textOnly struct{}
+
+func (textOnly) MarshalText() ([]byte, error) { return []byte("ada" + "@" + "example.com"), nil }
+
+// textError fails MarshalText with an address in the error, which
+// TextHandler prints in the value's place.
+type textError struct{}
+
+func (textError) MarshalText() ([]byte, error) {
+	return nil, errors.New("no text for ada" + "@" + "example.com")
+}
+
+// textNotJSON shows an address only to TextHandler, which prefers
+// MarshalText; encoding/json prefers MarshalJSON.
+type textNotJSON struct{}
+
+func (textNotJSON) MarshalText() ([]byte, error) { return []byte("ada" + "@" + "example.com"), nil }
+func (textNotJSON) MarshalJSON() ([]byte, error) { return []byte(`"user 42"`), nil }
+
+// fmtOnly shows an address only to %+v: encoding/json skips both fields.
+type fmtOnly struct {
+	Visible string `json:"-"`
+	hidden  string
+}
+
+// payload is a named byte slice: TextHandler prints it as a string, %+v as
+// numbers and encoding/json as base64.
+type payload []byte
+
+// recipient is a struct field holding an address, as job arguments might.
+type recipient struct {
+	To string
+}
+
+// panicsWithAddress panics in MarshalJSON with an address in the panic,
+// which the inner handler would print.
+type panicsWithAddress struct{}
+
+func (panicsWithAddress) MarshalJSON() ([]byte, error) {
+	panic("can't marshal ada" + "@" + "example.com")
+}
+
+// nilStringer panics when String is called on a nil pointer.
+type nilStringer struct{ s string }
+
+func (n *nilStringer) String() string { return n.s }
+
+// TestRedactingHandlerCoversNestedValues attacks the handler with addresses
+// inside values of kind Any: slices, maps (as a value and as a key),
+// structs, pointers, byte slices, json.Marshalers and TextMarshalers, at
+// the top level, in groups, after logger.With and logger.WithGroup. Each
+// case is logged through TextHandler and JSONHandler, which render such
+// values differently; neither may write the address.
+func TestRedactingHandlerCoversNestedValues(t *testing.T) {
+	const address = "ada@example.com"
+	tests := []struct {
+		name string
+		log  func(l *slog.Logger)
+		want string
+	}{
+		{"[]string", func(l *slog.Logger) { l.Info("send", "to", []string{"bob@example.org", address}) }, mail.RedactedAddress},
+		{"map value", func(l *slog.Logger) { l.Info("send", "args", map[string]string{"to": address}) }, mail.RedactedAddress},
+		{"map key", func(l *slog.Logger) { l.Info("send", "sent", map[string]int{address: 1}) }, mail.RedactedAddress},
+		{"struct field", func(l *slog.Logger) { l.Info("send", "args", recipient{To: address}) }, mail.RedactedAddress},
+		{"pointer to struct", func(l *slog.Logger) { l.Info("send", "args", &recipient{To: address}) }, mail.RedactedAddress},
+		{"[]*struct", func(l *slog.Logger) { l.Info("send", "args", []*recipient{{To: address}}) }, mail.RedactedAddress},
+		{"[]*struct, address in angle brackets", func(l *slog.Logger) {
+			l.Info("send", "args", []*recipient{{To: "<" + address + ">"}})
+		}, `<` + mail.RedactedAddress + `>`},
+		{"map of any", func(l *slog.Logger) {
+			l.Info("send", "args", map[string]any{"batch": []any{map[string]any{"to": address}}})
+		}, mail.RedactedAddress},
+		{"[]byte", func(l *slog.Logger) { l.Info("send", "body", []byte("to: "+address)) }, mail.RedactedAddress},
+		{"named byte slice", func(l *slog.Logger) { l.Info("send", "body", payload("to: "+address)) }, mail.RedactedAddress},
+		{"json.RawMessage", func(l *slog.Logger) {
+			l.Info("send", "args", json.RawMessage(`{"to":"`+address+`"}`))
+		}, mail.RedactedAddress},
+		{"json.Marshaler", func(l *slog.Logger) { l.Info("send", "args", jsonOnly{}) }, mail.RedactedAddress},
+		{"encoding.TextMarshaler", func(l *slog.Logger) { l.Info("send", "to", textOnly{}) }, mail.RedactedAddress},
+		{"MarshalText but not MarshalJSON", func(l *slog.Logger) { l.Info("send", "to", textNotJSON{}) }, mail.RedactedAddress},
+		{"MarshalText error", func(l *slog.Logger) { l.Info("send", "to", textError{}) }, mail.RedactedAddress},
+		{"field only %+v shows", func(l *slog.Logger) {
+			l.Info("send", "args", fmtOnly{Visible: address, hidden: address})
+		}, mail.RedactedAddress},
+		{"in slog.Group", func(l *slog.Logger) {
+			l.Info("send", slog.Group("job", slog.Any("args", recipient{To: address})))
+		}, mail.RedactedAddress},
+		{"in nested slog.Group", func(l *slog.Logger) {
+			l.Info("send", slog.Group("job", slog.Group("args", slog.Any("to", []string{address}))))
+		}, mail.RedactedAddress},
+		{"logger.With", func(l *slog.Logger) { l.With("args", map[string]string{"to": address}).Info("send") }, mail.RedactedAddress},
+		{"logger.With slog.Group", func(l *slog.Logger) {
+			l.With(slog.Group("job", slog.Any("args", &recipient{To: address}))).Info("send")
+		}, mail.RedactedAddress},
+		{"logger.WithGroup", func(l *slog.Logger) { l.WithGroup("river").Info("send", "to", []string{address}) }, mail.RedactedAddress},
+		{"logger.WithGroup then With", func(l *slog.Logger) {
+			l.WithGroup("river").With("args", jsonOnly{}).Info("send")
+		}, mail.RedactedAddress},
+		{"panicking MarshalJSON", func(l *slog.Logger) { l.Info("send", "args", panicsWithAddress{}) }, unrenderable},
+		{"Stringer on a nil pointer", func(l *slog.Logger) { l.Info("send", "to", (*nilStringer)(nil)) }, unrenderable},
+		{"groups nested past the cap", func(l *slog.Logger) {
+			a := slog.String("to", address)
+			for range maxGroupDepth + 4 {
+				a = slog.Group("g", a)
+			}
+			l.Info("send", a)
+		}, tooDeep},
+		{"group containing itself", func(l *slog.Logger) {
+			attrs := []slog.Attr{slog.String("to", address), {}}
+			attrs[1] = slog.Attr{Key: "self", Value: slog.GroupValue(attrs...)}
+			l.Info("send", slog.Attr{Key: "job", Value: slog.GroupValue(attrs...)})
+		}, tooDeep},
+	}
+	for _, tt := range tests {
+		for _, inner := range innerHandlers {
+			t.Run(tt.name+"/"+inner.name, func(t *testing.T) {
+				var out bytes.Buffer
+				tt.log(slog.New(redactingHandler{inner: inner.new(&out)}))
+				if strings.Contains(out.String(), address) || !strings.Contains(out.String(), tt.want) {
+					t.Errorf("logged %s, want the address replaced with %s", out.String(), tt.want)
+				}
+			})
+		}
+	}
+}
+
+// recordingHandler keeps the attributes it is given, so a test can see
+// their values rather than how they were rendered.
+type recordingHandler struct {
+	attrs *[]slog.Attr
+}
+
+func (recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h recordingHandler) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool {
+		*h.attrs = append(*h.attrs, a)
+		return true
+	})
+	return nil
+}
+
+func (h recordingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	*h.attrs = append(*h.attrs, attrs...)
+	return h
+}
+
+func (h recordingHandler) WithGroup(string) slog.Handler { return h }
+
+// TestRedactingHandlerKeepsValuesWithoutAddresses checks that a value of
+// kind Any with no address in it reaches the inner handler as it was
+// logged, still of kind Any, so redaction doesn't change the shape of
+// River's logs.
+func TestRedactingHandlerKeepsValuesWithoutAddresses(t *testing.T) {
+	values := map[string]any{
+		"slice":        []int64{1, 2, 3},
+		"map":          map[string]string{"kind": "welcome_email"},
+		"struct":       recipient{To: "user 42"},
+		"pointer":      &recipient{To: "user 42"},
+		"bytes":        []byte("no address here"),
+		"marshaler":    json.RawMessage(`{"id":42}`),
+		"nil":          nil,
+		"at sign only": []string{"@", "a@", "@b"},
+	}
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			var got []slog.Attr
+			l := slog.New(redactingHandler{inner: recordingHandler{attrs: &got}})
+			l.With("bound", value).Info("send", "args", value, slog.Group("job", "nested", value))
+			if len(got) != 3 {
+				t.Fatalf("got %d attributes, want 3: %v", len(got), got)
+			}
+			vals := []slog.Value{got[0].Value, got[1].Value}
+			if group := got[2].Value; group.Kind() == slog.KindGroup && len(group.Group()) == 1 {
+				vals = append(vals, group.Group()[0].Value)
+			} else {
+				t.Fatalf("group attribute is %v, want a group of one", group)
+			}
+			for _, v := range vals {
+				if v.Kind() != slog.KindAny || !reflect.DeepEqual(v.Any(), value) {
+					t.Errorf("inner handler got %v (kind %v), want %#v of kind Any", v, v.Kind(), value)
+				}
 			}
 		})
 	}

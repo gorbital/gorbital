@@ -1,18 +1,41 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
+	"encoding"
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"reflect"
 
 	"gorbital.dev/mail"
 )
 
 // redactingHandler removes email addresses from River's log records: River
 // logs the error text of failed attempts itself, and providers' replies can
-// quote recipients. Logs carry IDs, not addresses (threat 19).
+// quote recipients. Logs carry IDs, not addresses (threat 19). The message
+// and every attribute are covered, at any depth: attributes bound with
+// With, attributes in groups, and values such as slices, maps and structs
+// that the inner handler would print with an address in them.
 type redactingHandler struct {
 	inner slog.Handler
 }
+
+// maxGroupDepth bounds how deep redactAttr follows nested groups. A group
+// below it is logged as tooDeep, never passed through unredacted, so a
+// value that nests without end (a group that contains itself) can't
+// exhaust the stack.
+const maxGroupDepth = 16
+
+const (
+	// tooDeep replaces a group nested deeper than maxGroupDepth.
+	tooDeep = "!REDACTED: group nested too deep"
+	// unrenderable replaces a value whose Error, String, MarshalText or
+	// MarshalJSON method panicked: the inner handler would print the
+	// panic, which can quote an address.
+	unrenderable = "!REDACTED: value could not be rendered"
+)
 
 func (h redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.inner.Enabled(ctx, level)
@@ -39,26 +62,108 @@ func (h redactingHandler) WithGroup(name string) slog.Handler {
 	return redactingHandler{inner: h.inner.WithGroup(name)}
 }
 
-// redactAttr redacts strings, errors and stringers, inside groups too.
+// redactAttr redacts an attribute's value: strings, groups (and the
+// LogValuers in them) up to maxGroupDepth, and values of kind Any. An
+// attribute with no address in it is returned with its value unchanged.
 func redactAttr(a slog.Attr) slog.Attr {
+	return redactAttrAt(a, 0)
+}
+
+func redactAttrAt(a slog.Attr, depth int) slog.Attr {
 	v := a.Value.Resolve()
 	switch v.Kind() {
 	case slog.KindString:
 		return slog.String(a.Key, mail.RedactAddresses(v.String()))
 	case slog.KindGroup:
+		if depth >= maxGroupDepth {
+			return slog.String(a.Key, tooDeep)
+		}
 		group := v.Group()
 		redacted := make([]any, len(group))
 		for i, g := range group {
-			redacted[i] = redactAttr(g)
+			redacted[i] = redactAttrAt(g, depth+1)
 		}
 		return slog.Group(a.Key, redacted...)
 	case slog.KindAny:
-		switch x := v.Any().(type) {
-		case error:
-			return slog.String(a.Key, mail.RedactAddresses(x.Error()))
-		case interface{ String() string }:
-			return slog.String(a.Key, mail.RedactAddresses(x.String()))
+		if s, ok := redactAny(v.Any()); ok {
+			return slog.String(a.Key, s)
 		}
 	}
 	return slog.Attr{Key: a.Key, Value: v}
+}
+
+// redactAny reports whether a value of kind Any must be replaced, and with
+// what string. Errors and Stringers are always replaced with their redacted
+// text. Any other value is rendered the ways slog's handlers render it:
+// TextHandler with MarshalText, as a string for a byte slice, or with %+v;
+// JSONHandler with encoding/json. A failed MarshalText or Marshal counts
+// as the error text a handler would print instead. If any rendering
+// contains an address, the value is replaced with the first such
+// rendering, redacted; otherwise it is left as it is. A panic in the
+// value's methods replaces it with unrenderable.
+func redactAny(x any) (s string, replace bool) {
+	defer func() {
+		if recover() != nil {
+			s, replace = unrenderable, true
+		}
+	}()
+	switch x := x.(type) {
+	case error:
+		return mail.RedactAddresses(x.Error()), true
+	case fmt.Stringer:
+		return mail.RedactAddresses(x.String()), true
+	}
+
+	var renderings []string
+	if tm, ok := x.(encoding.TextMarshaler); ok {
+		b, err := tm.MarshalText()
+		if err != nil {
+			// TextHandler prints the error instead.
+			renderings = append(renderings, "!ERROR:"+err.Error())
+		} else {
+			renderings = append(renderings, string(b))
+		}
+	}
+	if b, ok := byteSlice(x); ok {
+		renderings = append(renderings, string(b))
+	}
+	renderings = append(renderings, fmt.Sprintf("%+v", x))
+	if b, err := marshalJSON(x); err != nil {
+		// JSONHandler prints the error instead.
+		renderings = append(renderings, err.Error())
+	} else {
+		renderings = append(renderings, string(b))
+	}
+
+	for _, r := range renderings {
+		if redacted := mail.RedactAddresses(r); redacted != r {
+			return redacted, true
+		}
+	}
+	return "", false
+}
+
+// marshalJSON encodes x as slog's JSONHandler does: without escaping <, >
+// and &, so an address in angle brackets is matched and redacted whole.
+func marshalJSON(x any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(x); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// byteSlice returns x's bytes if its type is a slice of bytes, named or
+// not, as slog's TextHandler prints those as a string.
+func byteSlice(x any) ([]byte, bool) {
+	if b, ok := x.([]byte); ok {
+		return b, true
+	}
+	t := reflect.TypeOf(x)
+	if t != nil && t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+		return reflect.ValueOf(x).Bytes(), true
+	}
+	return nil, false
 }
