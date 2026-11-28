@@ -31,7 +31,7 @@ Further v0.x releases follow as work lands. In Go terms v0 carries no compatibil
 | [Public website](#public-website) | Built early, published | gorbital.dev, docs.gorbital.dev |
 | [Dev Portal](#dev-portal) | In progress; the phases built so far are in v0.1.0 | `orb dev` serves the portal; phases in the [Dev Portal roadmap](dev-portal-roadmap.md) |
 | [A framework you import](v0.2-roadmap.md) | Done, in v0.2.0 | Modules with explicit, deny-by-default routes and guards, `gorbital.Main`, sign-in, ops and organisations in the library, `orb gen module`, `orb routes`, `orb eject` (removed in v0.3.0), `orb upgrade --layout v0.2`, request timeouts, IP filters, signed webhooks and external JWTs, versioned docs with Methods and Examples tabs |
-| [Choose what you get](v0.3-roadmap.md) | In progress | `gorbital.Scope` and `guard.Scope`, tenancy under the app's own word, `--auth none\|basic\|full`, `orb gen resource --scope user\|tenant\|public\|custom`, `orb doctor --security`, the examples repository |
+| [Choose what you get](v0.3-roadmap.md) | Done, in v0.3.0; use v0.3.2 or later (v0.3.0 is retracted) | `gorbital.Scope` and `guard.Scope`, tenancy under the app's own word, `--auth none\|basic\|full`, `orb gen resource --scope user\|tenant\|public\|custom`, `orb doctor --security`, the examples repository |
 
 Each milestone below has the same parts: **status** with what was built, then a table of what it **delivers**, what's **not included**, when it's **done**, and measured **results**.
 
@@ -199,7 +199,7 @@ Plan, in order:
 
 **Status: in progress, built ahead of order** ([ADR-0049](adr/0049-public-docs-and-website.md), accepted 2026-09-15). What's done:
 
-- The website: `gorbital.dev` (landing page) and `docs.gorbital.dev` are a separate Next.js repository, gorbital-web, deployed on Vercel. Its docs app renders a snapshot of this repository's `docs/` (plus the golden app's `ARCHITECTURE.md` and `openapi.json`), synced with `pnpm sync-docs` whenever the docs here change; `docs/docs.json` lists the tabs and pages. The Go generator that first built both sites in `site/` was removed on 2026-09-15.
+- The website: `gorbital.dev` (landing page) and `docs.gorbital.dev` are a separate Next.js repository, gorbital-web, deployed on Cloudflare Workers (on Vercel until 2026-10-19). Its docs app renders a snapshot of this repository's `docs/` (plus the golden app's `ARCHITECTURE.md` and `openapi.json`), synced with `pnpm sync-docs` whenever the docs here change; `docs/docs.json` lists the tabs and pages. The Go generator that first built both sites in `site/` was removed on 2026-09-15.
 - Docs in two audiences: **Guides** for app builders (prerequisites, a quickstart verified against a real run, first resource, every sign-in credential step by step, go-live, troubleshooting) and **Technical** documentation (architecture, key decisions, request lifecycle, app internals, services and libraries, environment variables, secrets and keys, subsystems, error handling, testing, production), plus a package reference generated from Go doc comments, the CLI reference, decision records and this roadmap.
 - An API reference with request and response examples and "Try it", rendered from `examples/full-multi/api/openapi.json`.
 - Search, light and dark themes, Markdown copies of every page, `llms.txt`, and redirects for moved pages.
@@ -210,7 +210,7 @@ Still to do: versioned docs, and compiling the site's code snippets.
 
 | | |
 |---|---|
-| **Delivers** | `gorbital.dev` landing page; `docs.gorbital.dev` framework documentation (guides, modules, CLI, decision records, changelog) with search, a version per minor release, copy as Markdown and `llms.txt`; a public API reference at `docs.gorbital.dev/api-reference` rendered from `examples/full-multi/api/openapi.json`; all three in the gorbital look ([theme](brand/theme.md)) with Mintlify's page structure; generated apps' `/docs` restyled with the same system in the app's own name and accent. Built by the gorbital-web Next.js repository from `docs/` and deployed on Vercel |
+| **Delivers** | `gorbital.dev` landing page; `docs.gorbital.dev` framework documentation (guides, modules, CLI, decision records, changelog) with search, a version per minor release, copy as Markdown and `llms.txt`; a public API reference at `docs.gorbital.dev/api-reference` rendered from `examples/full-multi/api/openapi.json`; all three in the gorbital look ([theme](brand/theme.md)) with Mintlify's page structure; generated apps' `/docs` restyled with the same system in the app's own name and accent. Built by the gorbital-web Next.js repository from `docs/` and deployed on Cloudflare Workers (on Vercel until 2026-10-19) |
 | **Not included** | Hosting docs for developers' own apps, a blog, community module index pages (Later), translations |
 | **Done when** | CI builds the site and fails on broken links, WCAG 2.2 AA failures in both themes and code snippets that no longer compile or match the golden apps; the public API reference and a new app's `/docs` render the same `openapi.json` with the same theme; the landing page and a docs page reach Largest Contentful Paint within 2.5 s on a mid-range phone over 4G |
 
