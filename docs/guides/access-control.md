@@ -109,23 +109,38 @@ Real applications sometimes grant one person one extra thing, and "deploy a new 
 
 ```go
 func (a *Authorizer) AuthorizeScope(ctx context.Context, scopeID, permission string) (context.Context, error) {
-	ctx, err := a.roles.AuthorizeScope(ctx, scopeID, permission)
-	if err == nil {
-		return ctx, nil
+	scoped, err := a.roles.AuthorizeScope(ctx, scopeID, permission)
+	if !errors.Is(err, actor.ErrForbidden) {
+		// Allowed, or refused for a reason no grant may override: not a
+		// member, a deleted scope, no session, a second factor required, or
+		// a failed lookup.
+		return scoped, err
 	}
-	extra, lookupErr := a.grants.For(ctx, actorID(ctx), scopeID) // your table
-	if lookupErr != nil || !slices.Contains(extra, permission) {
-		return ctx, err
+	// A member whose role doesn't grant permission. scoped acts in scopeID
+	// with the role's permissions; start from it, never from ctx.
+	acting, _ := actor.From(scoped)
+	if acting.Kind != actor.KindUser {
+		return scoped, err // service accounts and jobs get no per-user grants
+	}
+	extra, lookupErr := a.grants.For(ctx, acting.ID, scopeID) // your table
+	if lookupErr != nil {
+		return scoped, lookupErr
 	}
 	if slices.ContainsFunc(extra, func(p string) bool { return strings.HasPrefix(p, "ops.") }) {
-		return ctx, fmt.Errorf("per-user grant of an operator permission: %v", extra)
+		return scoped, fmt.Errorf("per-user grant of an operator permission: %v", extra)
 	}
-	// Put the actor back with the extra permissions it now holds.
-	acting, _ := actor.From(ctx)
-	acting.OrgID, acting.Permissions = scopeID, append(slices.Clone(acting.Permissions), extra...)
-	return actor.With(ctx, acting), nil
+	// An API key keeps only the grants its scopes allow, as for its roles.
+	p, _ := auth.PrincipalFrom(ctx)
+	extra, _ = p.Restrict(extra, nil)
+	if !slices.Contains(extra, permission) {
+		return scoped, err
+	}
+	acting.Permissions = append(slices.Clone(acting.Permissions), extra...)
+	return actor.With(scoped, acting), nil
 }
 ```
+
+Append only when the role check said `actor.ErrForbidden`. Any other error means the caller isn't a member of this scope, the scope is gone, or the permission needs a second factor the session doesn't have, and a grant row must not override that. Start from the context the role check returned, so the platform permissions of the caller (an operator's `ops.*`, say) are not carried into the scope, and pass the grants through `Restrict` so an API key gets no more than its scopes allow. The framework checks only that the returned actor acts in `scopeID`; everything else here is your authorizer's job.
 
 Two warnings, and they are the whole feature:
 

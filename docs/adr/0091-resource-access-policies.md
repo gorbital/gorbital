@@ -131,19 +131,38 @@ An app that must grant one person one extra permission appends to what the role 
 
 ```go
 func (a *Authorizer) AuthorizeScope(ctx context.Context, scopeID, permission string) (context.Context, error) {
-	ctx, err := a.roles.AuthorizeScope(ctx, scopeID, permission)
-	if err == nil {
-		return ctx, nil
+	scoped, err := a.roles.AuthorizeScope(ctx, scopeID, permission)
+	if !errors.Is(err, actor.ErrForbidden) {
+		// Allowed, or refused for a reason no grant may override: not a
+		// member, a deleted scope, no session, a second factor required, or
+		// a failed lookup.
+		return scoped, err
 	}
-	extra, lookupErr := a.grants.For(ctx, actorID(ctx), scopeID) // the app's table
-	if lookupErr != nil || !slices.Contains(extra, permission) {
-		return ctx, err
+	// A member whose role doesn't grant permission. scoped acts in scopeID
+	// with the role's permissions; start from it, never from ctx.
+	acting, _ := actor.From(scoped)
+	if acting.Kind != actor.KindUser {
+		return scoped, err // service accounts and jobs get no per-user grants
 	}
-	return actor.WithExtraPermissions(ctx, extra), nil
+	extra, lookupErr := a.grants.For(ctx, acting.ID, scopeID) // your table
+	if lookupErr != nil {
+		return scoped, lookupErr
+	}
+	if slices.ContainsFunc(extra, func(p string) bool { return strings.HasPrefix(p, "ops.") }) {
+		return scoped, fmt.Errorf("per-user grant of an operator permission: %v", extra)
+	}
+	// An API key keeps only the grants its scopes allow, as for its roles.
+	p, _ := auth.PrincipalFrom(ctx)
+	extra, _ = p.Restrict(extra, nil)
+	if !slices.Contains(extra, permission) {
+		return scoped, err
+	}
+	acting.Permissions = append(slices.Clone(acting.Permissions), extra...)
+	return actor.With(scoped, acting), nil
 }
 ```
 
-gorbital supplies no table, no endpoint and no migration for this. The documented warning is that a new role is usually the better answer: a role's grants are declared in Go and reviewed in a pull request, whereas a per-user row is an `INSERT` that nobody reviews. An appended permission whose name starts with `ops.` is refused — operator permissions are reserved to platform roles and are not grantable per user.
+gorbital supplies no table, no endpoint and no migration for this. The documented warning is that a new role is usually the better answer: a role's grants are declared in Go and reviewed in a pull request, whereas a per-user row is an `INSERT` that nobody reviews. An appended permission whose name starts with `ops.` is refused — operator permissions are reserved to platform roles and are not grantable per user. The refusal is the app's authorizer's, as in the example: the framework has no appender. An earlier version of this section called an `actor.WithExtraPermissions` that does not exist, and appended on any error from the role check, which let non-members, sessions owing a second factor and API keys past their scopes receive grants (SCOPE-2 and DOC-1 in the [v0.3 review](../security/2026-11-v0.3-internal-review.md); corrected 2026-11-28). The [access-control guide](../guides/access-control.md#per-user-permissions) explains each check.
 
 ### 8. Generated isolation tests
 
@@ -160,7 +179,7 @@ For `user` and `tenant` the generator writes the tests that exist today for orga
 | A `custom` module never implements its policy and serves every row to everyone | The three stubs return `ErrNotImplemented` and the shipped test fails until they do not; `orb doctor` names the module while it is unimplemented; `orb routes` shows the route as `custom`, not as guarded |
 | A `tenant` module's hand-written query drops the scope column | The generated isolation tests exercise read, update, delete and list across two tenants and fail. The static check in `orb doctor` does not help here — it reads generated files only, and the developer's query is not one. Row-level security (ADR-0061) is the defence that does not depend on the query being right |
 | A `public` resource's write path is left unguarded | `public` guards only reads. A write route generated under `public` always carries `guard.Permission`, and the generated test posts, patches and deletes unauthenticated and expects 401. Nothing checks this at registration: the router never learns a module's scope, and a public non-`GET` route is legitimate elsewhere (sign-in, webhooks), so a developer who later marks a write `guard.Public()` is stopped only by that test and by `orb routes`, which lists the route as `public`. An earlier version of this row said registration fails; no such check was built (corrected 2026-11-28) |
-| A per-user grant escalates to operator permissions | The appender refuses any permission whose name starts with `ops.`; operator permissions belong to platform roles, not to scope members, and the refusal is a hard error rather than a silent drop |
+| A per-user grant escalates to operator permissions, or reaches a non-member, a session owing a second factor, or an API key past its scopes | The documented authorizer appends only after the role check answered `actor.ErrForbidden`, starts from the scoped context it returned, passes the grants through `auth.Principal.Restrict`, and refuses any grant whose name starts with `ops.` as a hard error. This is guidance the app copies, not a framework check: the guard verifies only that the returned actor acts in the scope, and no test exercises an app's authorizer (corrected 2026-11-28; an earlier version said a framework appender refused `ops.`, and none exists) |
 
 ## Consequences
 
