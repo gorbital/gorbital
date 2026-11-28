@@ -45,7 +45,10 @@ type AppleConfig struct {
 	BundleIDs  []string
 	Endpoints  Endpoints
 	HTTPClient *http.Client
-	Now        func() time.Time
+	// Now is the clock for token ages and for the interval between fetches
+	// of the provider's keys; nil is time.Now. With a Now that never
+	// advances, the keys are never fetched again after the first fetch.
+	Now func() time.Time
 }
 
 // NewApple returns the Apple provider. It returns [ErrInvalidConfig].
