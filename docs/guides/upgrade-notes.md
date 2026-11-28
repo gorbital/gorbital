@@ -59,6 +59,8 @@ Fix it with a new migration; the one that ran stays as it is.
    ORDER BY relname;
    ```
 
+`orb doctor` from this release names the tables the policies never reached, and once any table has row-level security the app warns at startup about a tenant table without it, when `cmd/api/main.go` names the scope's column: add `Column: "merchant_id",` (your column) to the `gorbital.Scope` in its `gorbital.WithScopeWords` call, which `orb upgrade` does when you haven't edited the call.
+
 Until the app has run the new migration, a query that forgets its tenant filter reaches every tenant's rows; the generated repositories filter by the tenant in every query, so the code `orb gen module` wrote is not affected. An app that hasn't run `orb add rls` yet runs `orb upgrade` first, as `orb add rls` already asks, and gets the corrected file. If you edited `db/row_level_security.sql` and the upgrade's merge left the old `DO` block, `orb add rls` refuses the file and points here.
 
 ### The authorizer of an app with a custom scope

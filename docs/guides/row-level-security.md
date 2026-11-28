@@ -68,9 +68,9 @@ The app checks at startup and logs a warning when row-level security is on and:
 
 - the role is a superuser or has `BYPASSRLS`,
 - a table has row-level security on but not forced,
-- a table with `org_id NOT NULL` has no row-level security.
+- a table with `org_id NOT NULL`, or the scope's own column `NOT NULL` in an app with a named scope, has no row-level security. The app names that column in `gorbital.Scope.Column` (`Column: "merchant_id"` in the `gorbital.WithScopeWords` call `orb new --scope merchant` writes in `cmd/api/main.go`); `postgres.CheckRowLevelSecurityFor` is the same check for code of your own.
 
-`orb doctor` reports the same, through the app's own `migrate --status --json`: `go run ./cmd/api migrate --status --json`, or `go run ./cmd/migrate --status --json` in a v0.1 app.
+`orb doctor` reports the same, through the app's own `migrate --status --json`: `go run ./cmd/api migrate --status --json`, or `go run ./cmd/migrate --status --json` in a v0.1 app. It also warns when `gorbital.yaml` says `rls: true` but no table has row-level security, naming the tables that hold tenants' rows without a policy: the app's warnings at startup can't, since row-level security is optional and a table without it is then the normal state.
 
 ## Code that works across organisations
 

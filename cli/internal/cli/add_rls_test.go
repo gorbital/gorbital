@@ -108,11 +108,24 @@ func TestAddRLSRefuses(t *testing.T) {
 	// no db/row_level_security.sql to cover them.
 	t.Run("custom scope", func(t *testing.T) {
 		newGitApp(t, "--auth", "basic", "--scope", "custom")
-		if _, _, errOut := addRLS(t, 1); !strings.Contains(errOut, "single-tenant") {
-			t.Errorf("stderr = %q", errOut)
+		_, _, errOut := addRLS(t, 1)
+		for _, want := range []string{"doesn't generate row-level security policies for a custom scope", "tables the app designed", "a migration of your own"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr = %q, want it to say %q", errOut, want)
+			}
+		}
+		if strings.Contains(errOut, "single-tenant") {
+			t.Errorf("stderr = %q calls a custom-scope app single-tenant", errOut)
 		}
 		if m, _ := filepath.Glob("db/migrations/*_row_level_security.sql"); len(m) != 0 {
 			t.Errorf("wrote %v in a custom-scope app", m)
+		}
+		app, err := findApp()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := planAddRLS(context.Background(), app); err == nil || !strings.Contains(err.Error(), "custom scope") {
+			t.Errorf("planAddRLS() error = %v, want the custom-scope refusal", err)
 		}
 	})
 	t.Run("older release", func(t *testing.T) {
@@ -162,6 +175,36 @@ func TestDoctorReportsRowLevelSecurity(t *testing.T) {
 	if c := check(res, "row-level security"); c.Status != doctorWarn || !strings.Contains(c.Detail, "BYPASSRLS") {
 		t.Errorf("row-level security check = %+v", c)
 	}
+}
+
+// TestDoctorReportsTablesTheRowLevelSecurityNeverReached: an app that ran
+// orb add rls (rls: true) but whose tables have no row-level security, as a
+// named scope's did after orb up to v0.3.5, is told which tables hold
+// tenants' rows without a policy; an app that never turned it on isn't.
+func TestDoctorReportsTablesTheRowLevelSecurityNeverReached(t *testing.T) {
+	const status = `{"current":9,"latest":9,"pending":0,"unprotected_tables":["projects"]}`
+	t.Run("rls on", func(t *testing.T) {
+		newGitApp(t, "--auth", "basic", "--scope", "merchant")
+		l, _ := readLock(".")
+		l.Inputs.RLS = true
+		b, _ := l.encode()
+		writeFile(t, lockPath, string(b))
+		writeFile(t, ".env", readFile(t, ".env.example"))
+		fakeDoctorCommands(t, status)
+		res := doctorRun(t, 0)
+		if c := check(res, "row-level security"); c.Status != doctorWarn || !strings.Contains(c.Detail, "projects") || !strings.Contains(c.Fix, "upgrade-notes.md") {
+			t.Errorf("row-level security check = %+v", c)
+		}
+	})
+	t.Run("rls off", func(t *testing.T) {
+		newGitApp(t, "--auth", "basic", "--scope", "merchant")
+		writeFile(t, ".env", readFile(t, ".env.example"))
+		fakeDoctorCommands(t, status)
+		res := doctorRun(t, 0)
+		if c := check(res, "row-level security"); c.Status != "" {
+			t.Errorf("row-level security check in an app without it = %+v", c)
+		}
+	})
 }
 
 // TestAddRLSRefusesAPolicyWithoutTheTenantColumn: in an app whose named
