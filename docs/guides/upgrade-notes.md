@@ -8,6 +8,25 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 **Your app needs no code changes.** What changes is in River's logs, which `modules/jobs` sends to the logger `jobs.WithLogger` gives it: an attribute holding a slice, map, struct or other value that would print an email address, under slog's text or JSON handler, is now logged as a string with the address replaced by `[email]`, instead of in its structured form. A value that would print no address keeps its form, so most lines are unchanged, with two exceptions: errors and Stringers are logged as their redacted text, as before, and a value that can't be checked within bounds (more than 65,536 parts, counting a shared part each time it is reached; more than 64 levels; or a map, slice or pointer that contains itself) is logged as a redacted string of whichever of its text and JSON forms could be made. Two placeholders can also appear: `!REDACTED: value could not be rendered`, for a value whose `Error`, `String`, `MarshalText` or `MarshalJSON` method panics or that neither form can render within those bounds (such as a map or slice that contains itself, unless only through unexported struct fields, which the JSON form skips), and `!REDACTED: group nested too deep`, for groups nested more than 16 deep. An address in an attribute key or group name is redacted too. There is nothing to do unless something parses those fields of River's log lines as JSON objects or arrays; if it does, let it accept a string there too.
 
+**A security fix for apps that leave `MethodAPIKeys` out of `authhttp.Methods`**, which `orb new --auth basic` does. Such an app's auth middleware still authenticated API keys, so keys created on its database while the method was served, by this app or another, kept working on every route their scopes allowed, and the routes to revoke them were 404 ([changelog](../../CHANGELOG.md)). After the fix the app refuses every API key, as it refuses an unknown token: a request carrying one has no actor, and routes that need one answer 401. Nothing in the API, the OpenAPI document or the database changes.
+
+| Your app | What to do |
+|---|---|
+| Serves `MethodAPIKeys`: no `Methods` call, or one that names it (`orb new --auth full`) | Nothing. Its keys work as before |
+| Imports `gorbital.dev/gorbital/authhttp` from the library, with a `Methods` call that leaves `MethodAPIKeys` out | `go get gorbital.dev/gorbital@<release>` with the release that carries the fix, then `go mod tidy` |
+| Has its own copy of sign-in in `internal/modules/auth`, as `orb new` writes it since v0.2.1, whose `options.go` declares `Methods` | Make the change by hand. **`orb upgrade` doesn't bring it**: `gorbital.lock` records the module as ejected, the app's own code, and upgrades never change ejected modules; once `go.mod` requires a library release with the fix, `orb doctor` warns that the library's `authhttp` changed since the copy. In `internal/modules/auth/authhttp.go`, replace the last line of `Middleware` with the block below |
+| Has its own copy whose `options.go` declares no `Methods`, or is on the v0.1 layout | Nothing: those apps serve every method |
+
+```go
+	opts := []authlib.MiddlewareOption{authlib.WithCookieName(authlib.DefaultCookieName), authlib.WithLogger(logger)}
+	if a.opts.has(MethodAPIKeys) {
+		opts = append(opts, authlib.WithAPIKeys(svc))
+	}
+	return authlib.Middleware(svc, opts...)
+```
+
+After the change, keys created before stay in `auth_api_keys`, unusable. Revoke them in the database, which records no audit event: `UPDATE auth_api_keys SET revoked_at = now(), revoked_reason = 'revoked_by_admin' WHERE revoked_at IS NULL;` This revokes every key in the table, including those of another app on the same database that still serves the method; narrow the `WHERE` clause if one does. Serving `MethodAPIKeys` again to revoke them through the API works too, but every unexpired key works again for as long as the method is served. Before you leave `MethodTOTP` out of an app that has served it, read [configuring sign-in](configuring-sign-in.md#options-that-were-planned-and-dropped): accounts that enrolled an authenticator app can't sign in without it.
+
 ### Row-level security in an app with a named scope
 
 **Apps created with `orb new --scope <name>` whose tenant isn't `organisation`, such as `--scope merchant`, and that ran `orb add rls`, have no row-level security on their own tables.** The migration `orb add rls` wrote turns it on only for tables with a `NOT NULL org_id`, and those apps keep the tenant in the scope's column (`merchant_id`, the `column` of `gorbital.yaml`'s `scope` block): the `projects` table `orb new` generated, and every table `orb gen module` generated before `orb add rls`, have none, while `gorbital.yaml` and `gorbital.lock` say `rls: true`. Tables generated after `orb add rls` carry their own policy and are fine. Apps with `--scope organisation`, `--tenancy multi` or the v0.1 layout are not affected.
