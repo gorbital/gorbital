@@ -11,19 +11,19 @@ require (
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/net v0.63.0
-	gorbital.dev v0.3.4
-	gorbital.dev/gorbital v0.3.4
-	gorbital.dev/modules/auditpg v0.3.4
-	gorbital.dev/modules/auth v0.3.4
-	gorbital.dev/modules/flags v0.3.4
-	gorbital.dev/modules/jobs v0.3.4
-	gorbital.dev/modules/mail/resend v0.3.4
-	gorbital.dev/modules/openapi v0.3.4
-	gorbital.dev/modules/orgs v0.3.4
-	gorbital.dev/modules/postgres v0.3.4
-	gorbital.dev/modules/ratelimitpg v0.3.4
-	gorbital.dev/modules/settings v0.3.4
-	gorbital.dev/modules/storage v0.3.4
+	gorbital.dev v0.3.5
+	gorbital.dev/gorbital v0.3.5
+	gorbital.dev/modules/auditpg v0.3.5
+	gorbital.dev/modules/auth v0.3.5
+	gorbital.dev/modules/flags v0.3.5
+	gorbital.dev/modules/jobs v0.3.5
+	gorbital.dev/modules/mail/resend v0.3.5
+	gorbital.dev/modules/openapi v0.3.5
+	gorbital.dev/modules/orgs v0.3.5
+	gorbital.dev/modules/postgres v0.3.5
+	gorbital.dev/modules/ratelimitpg v0.3.5
+	gorbital.dev/modules/settings v0.3.5
+	gorbital.dev/modules/storage v0.3.5
 )
 
 require (
@@ -99,13 +99,13 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
-	gorbital.dev/modules/devconsole v0.3.4 // indirect
-	gorbital.dev/modules/idempotency v0.3.4 // indirect
-	gorbital.dev/modules/mail/smtp v0.3.4 // indirect
-	gorbital.dev/modules/mail/suppressionpg v0.3.4 // indirect
-	gorbital.dev/modules/observability v0.3.4 // indirect
-	gorbital.dev/modules/releases v0.3.4 // indirect
-	gorbital.dev/modules/telemetry v0.3.4 // indirect
+	gorbital.dev/modules/devconsole v0.3.5 // indirect
+	gorbital.dev/modules/idempotency v0.3.5 // indirect
+	gorbital.dev/modules/mail/smtp v0.3.5 // indirect
+	gorbital.dev/modules/mail/suppressionpg v0.3.5 // indirect
+	gorbital.dev/modules/observability v0.3.5 // indirect
+	gorbital.dev/modules/releases v0.3.5 // indirect
+	gorbital.dev/modules/telemetry v0.3.5 // indirect
 	rsc.io/qr v0.2.0 // indirect
 )
 

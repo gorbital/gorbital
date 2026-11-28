@@ -33,10 +33,11 @@ Your app keeps building if you uninstall `orb`.
 
 ## Status
 
-**`v0.3.2` is the current release**, published on 2026-09-22. `v0.1.0` was the first public one; everything in the
+**`v0.3.5` is the current release**, published on 2026-11-28. It is a security release: upgrade every app
+([upgrade notes](docs/guides/upgrade-notes.md#upgrading-to-v035)). `v0.1.0` was the first public one; everything in the
 [roadmap](docs/roadmap.md) marked done is in the current release, and every change is in the
 [changelog](CHANGELOG.md). **Do not use `v0.3.0`:** it is retracted and does not build outside this repository, and
-`go get` says so. `v0.3.2` is the same code as `v0.3.1` with every module requiring the version it ships with.
+`go get` says so.
 
 v0 carries no compatibility promise: a minor release may change the API, and when it does, the [changelog](CHANGELOG.md) and [upgrade notes](docs/guides/upgrade-notes.md) say what to do. The compatibility checks already run on every change. `v1.0.0` freezes the API and starts the scaffold compatibility promise, and it ships only after the external security review signs off ([stability](docs/guides/stability.md)).
 

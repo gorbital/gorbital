@@ -11,8 +11,8 @@ require (
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	gorbital.dev v0.3.4
-	gorbital.dev/modules/postgres v0.3.4
+	gorbital.dev v0.3.5
+	gorbital.dev/modules/postgres v0.3.5
 )
 
 require (
