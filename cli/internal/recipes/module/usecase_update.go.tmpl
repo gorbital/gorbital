@@ -79,6 +79,14 @@ func (s *Service) Update⟦.Ident⟧(ctx context.Context, id string, in Update�
 			updated = current
 			return nil
 		}
+⟦- if .Custom⟧
+		// Asked again about the ⟦.Human⟧ as the update leaves it, as Create
+		// asks about a new one: the caller may change this ⟦.Human⟧, but not
+		// into one they couldn't have created.
+		if err := s.policy.CanWrite(ctx, next); err != nil {
+			return err
+		}
+⟦- end⟧
 		changed = fields
 		updated, err = tx.Update⟦.Ident⟧(ctx, next)
 		return err

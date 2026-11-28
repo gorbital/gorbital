@@ -82,9 +82,25 @@ func Module() gorbital.Module {
 			{Err: domain.Err⟦.Ident⟧VersionConflict, Status: http.StatusConflict, Code: "⟦.Snake⟧_version_conflict", Detail: "the ⟦.Human⟧ changed since you read it; get it again and retry"},
 		},
 		// Reading needs no permission, because reading needs no sign-in.
-		// Writing does: a public ⟦.Human⟧ is published by somebody.
+		// Writing does: a public ⟦.Human⟧ is published by somebody, and
+		// changing or deleting one changes it for everybody, since no
+		// ⟦.Human⟧ has an owner. So no role holds the permission until you
+		// name one.
+⟦- if .NoSignIn⟧
+		// This app serves no sign-in, so until it adds an authenticator
+		// of its own (gorbital.WithAuth) every write answers 401: decide
+		// who may write there, and give them the permission, or name the
+		// role it gives them here.
+⟦- else⟧
+		// Name a role of your own that publishes, such as "editor", in
+		// Roles, and give an account that role with
+		// go run ./cmd/api grant-role <email> editor. Never "user", which
+		// every signed-in account holds without a grant. "platform_admin"
+		// works too, but it needs a second factor, and API keys never get
+		// its permissions.
+⟦- end⟧
 		Permissions: []gorbital.Permission{
-			{Name: usecase.PermWrite, Description: "Create, change and delete ⟦.PluralHuman⟧", Roles: []string{"user"}},
+			{Name: usecase.PermWrite, Description: "Create, change and delete ⟦.PluralHuman⟧", Roles: nil},
 		},
 ⟦- else if .Custom⟧
 // Module returns the ⟦.PluralHuman⟧ module. main.go adds it with every other

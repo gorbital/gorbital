@@ -329,6 +329,7 @@ func planModule(app appInfo, in moduleInput, now time.Time) (genplan.Plan, recip
 	if scope == recipes.ScopeTenant {
 		opts.RLS = mainAppRowLevelSecurity(app.dir)
 	}
+	opts.NoSignIn = recipes.ProfileFromManifest(manifestSource(app.dir)).Auth == recipes.AuthNone
 	data, err := recipes.NewModuleData(app.module, in.name, fields, opts)
 	if err != nil {
 		return genplan.Plan{}, none, usageError(err.Error())
@@ -505,7 +506,21 @@ func moduleSummary(d recipes.ModuleData, plan genplan.Plan) string {
 		}
 	case recipes.ScopePublic:
 		fmt.Fprintf(&b, "  API:         %s, world-readable: reads are guard.Public()\n", d.RoutePath())
-		fmt.Fprintf(&b, "  Permissions: %s (writes only; reads need none)\n", d.PermWrite())
+		fmt.Fprintf(&b, "  Permissions: %s (writes only; reads need none), held by no role yet\n", d.PermWrite())
+		if d.NoSignIn {
+			// An app without sign-in has no accounts, roles or grant-role
+			// command: who may write is the app's own decision.
+			b.WriteString("  Writers:     none: the app serves no sign-in, so writes answer 401 until\n")
+			b.WriteString("               it decides who may write, with an authenticator of its own\n")
+			b.WriteString("               (gorbital.WithAuth) that puts an actor holding the permission\n")
+			b.WriteString("               in the request\n")
+			break
+		}
+		b.WriteString("  Writers:     none until the app grants it: name a role of your own, such as\n")
+		fmt.Fprintf(&b, "               editor, in Roles in %s/module.go, then\n", d.Dir())
+		b.WriteString("               go run ./cmd/api grant-role <email> editor (never user, which\n")
+		b.WriteString("               every account holds; platform_admin needs a second factor,\n")
+		b.WriteString("               and API keys never get its permissions)\n")
 	case recipes.ScopeCustom:
 		fmt.Fprintf(&b, "  API:         %s, with the module's own rule in policy.go\n", d.RoutePath())
 		fmt.Fprintf(&b, "  Permissions: %s, %s, and then CanRead, CanWrite and Filter\n", d.PermRead(), d.PermWrite())

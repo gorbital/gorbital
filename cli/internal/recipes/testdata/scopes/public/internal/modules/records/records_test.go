@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gorbital.dev/gorbital"
+	"gorbital.dev/gorbital/authhttp"
 	"gorbital.dev/gorbital/gorbitaltest"
 
 	"example.com/app/db/migrations"
@@ -129,6 +130,41 @@ func TestRecordsAreWorldReadableAndGuardedForWrites(t *testing.T) {
 	readOnly.Post(collection, map[string]any{"title": "By a key", "note": "Example note"}).AssertProblem(t, http.StatusForbidden, "forbidden")
 	writer := app.As(gorbitaltest.APIKey("usr_ada", usecase.PermWrite))
 	writer.Post(collection, map[string]any{"title": "By a scoped key", "note": "Example note"}).AssertStatus(t, http.StatusCreated)
+}
+
+// TestRecordsNeedAGrantToWrite checks who holds records.record.write: nobody, until
+// the app names a role for it in module.go and grants that role. The
+// account here is real, signed up through sign-in, so its permissions are
+// the ones its roles give it, as in production: the user role every
+// account holds without a grant must not let it publish, change or delete
+// a record, because no record has an owner and a write changes it for
+// everybody. When you grant the permission to a role, keep this test and
+// add one for an account with that role.
+func TestRecordsNeedAGrantToWrite(t *testing.T) {
+	app := gorbitaltest.New(t,
+		gorbital.WithAuth(authhttp.New()),
+		gorbital.WithModules(records.Module()),
+		gorbital.WithMigrations(migrations.FS),
+	)
+	if granted := gorbital.Grants("user", records.Module()); slices.Contains(granted, usecase.PermWrite) {
+		t.Errorf("the user role holds %s, so every account that signs up can change every record", usecase.PermWrite)
+	}
+	publisher := app.As(gorbitaltest.User("usr_ada", usecase.PermWrite))
+	var website apiRecord
+	publisher.Post(collection, map[string]any{"title": "Website", "note": "Example note"}).JSON(t, &website)
+	item := collection + "/" + website.ID
+
+	account, _ := app.SignUp(t, "bob@example.com")
+	account.Get(item).AssertStatus(t, http.StatusOK)
+	account.Post(collection, map[string]any{"title": "By any account", "note": "Example note"}).AssertProblem(t, http.StatusForbidden, "forbidden")
+	account.Patch(item, map[string]any{"version": 1, "title": "By any account"}).AssertProblem(t, http.StatusForbidden, "forbidden")
+	account.Delete(item).AssertProblem(t, http.StatusForbidden, "forbidden")
+
+	var after apiRecord
+	app.Client().Get(item).JSON(t, &after)
+	if after != website {
+		t.Errorf("after the refused writes the record is %+v, want it unchanged: %+v", after, website)
+	}
 }
 
 func TestListRecordsPages(t *testing.T) {

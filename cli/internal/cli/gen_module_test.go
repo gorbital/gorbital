@@ -156,6 +156,56 @@ func TestGenModule(t *testing.T) {
 	}
 }
 
+// TestGenModulePublicSaysWhoWrites checks what orb gen module --scope
+// public tells the developer: no role holds the write permission, and how
+// to grant it. A public record has no owner, so the user role every
+// account holds must not hold it (ADR-0091 §4). In an app without sign-in
+// there are no roles to grant and no grant-role command, so it says the
+// app decides who may write.
+func TestGenModulePublicSaysWhoWrites(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		auth           string // gorbital.yaml's auth line; empty adds none
+		want, unwanted []string
+	}{
+		{"with sign-in", "", []string{
+			"catalogues.catalogue.write (writes only; reads need none), held by no role yet",
+			"name a role of your own, such as\n               editor, in Roles in internal/modules/catalogues/module.go",
+			"go run ./cmd/api grant-role <email> editor", "never user", "platform_admin needs a second factor", "API keys never get its permissions",
+		}, nil},
+		{"without sign-in", "none", []string{
+			"catalogues.catalogue.write (writes only; reads need none), held by no role yet",
+			"the app serves no sign-in, so writes answer 401", "gorbital.WithAuth", "puts an actor holding the permission",
+		}, []string{"grant-role", "platform_admin", "editor", "guard of its own"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newMainApp(t, false)
+			if tt.auth != "" {
+				manifest := filepath.Join(dir, "gorbital.yaml")
+				writeFile(t, manifest, readFile(t, manifest)+"auth: "+tt.auth+"\n")
+			}
+			code, out, errOut := runOrb(t, "gen", "module", "Catalogue", "name:string", "--scope", "public", "--allow-dirty", "--no-input")
+			if code != 0 {
+				t.Fatalf("orb gen module --scope public = %d %s %s", code, out, errOut)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("the summary doesn't say %q:\n%s", want, out)
+				}
+			}
+			for _, unwanted := range tt.unwanted {
+				if strings.Contains(out, unwanted) {
+					t.Errorf("the summary says %q in an app without sign-in:\n%s", unwanted, out)
+				}
+			}
+			module := readFile(t, filepath.Join(dir, "internal", "modules", "catalogues", "module.go"))
+			if !strings.Contains(module, `{Name: usecase.PermWrite, Description: "Create, change and delete catalogues", Roles: nil},`) {
+				t.Errorf("the write permission is held by a role:\n%s", module)
+			}
+		})
+	}
+}
+
 func TestGenModuleOrg(t *testing.T) {
 	dir := newMainApp(t, false)
 	shelfie := filepath.Join(repoRoot(t), "examples", "shelfie")
@@ -346,6 +396,10 @@ func TestGeneratedCodePasses(t *testing.T) {
 		// module's own tests are red until its policy is written, so this
 		// one gets a policy before the suite runs.
 		{"gen", "module", "Catalogue", "name:string:unique", "blurb:text", "state:enum(draft,live)", "--scope", "public"},
+		// The same scope as generated in an app without sign-in (orb new
+		// --auth none): its test has no account to sign up, so it is
+		// generated here with auth: none and built and run with the rest.
+		{"no-sign-in", "gen", "module", "Leaflet", "title:string:unique", "--scope", "public"},
 		{"gen", "module", "Ticket", "subject:string:unique", "body:text", "state:enum(open,closed)", "--scope", "custom"},
 		{"policy"},
 		{"gen", "middleware", "RequireClientVersion", "--module", "customers"},
@@ -364,6 +418,30 @@ func TestGeneratedCodePasses(t *testing.T) {
 			continue
 		case "policy":
 			writeTicketPolicy(t, dir)
+			writeTicketStateTest(t, dir)
+			continue
+		case "no-sign-in":
+			manifest := filepath.Join(dir, "gorbital.yaml")
+			before := readFile(t, manifest)
+			writeFile(t, manifest, before+"auth: none\n")
+			code, out, errOut := runOrb(t, append(args[1:], "--allow-dirty", "--no-input")...)
+			// Take back only the auth line, keeping what orb gen module
+			// recorded (leaflets: public under modules).
+			after := readFile(t, manifest)
+			if !strings.Contains(after, "auth: none\n") {
+				t.Fatalf("gorbital.yaml lost its auth line:\n%s", after)
+			}
+			writeFile(t, manifest, strings.Replace(after, "auth: none\n", "", 1))
+			if code != 0 {
+				t.Fatalf("orb %s with auth: none = %d\n%s%s", strings.Join(args[1:], " "), code, out, errOut)
+			}
+			if m := readFile(t, manifest); !strings.Contains(m, "leaflets: public") || strings.Contains(m, "auth: none") {
+				t.Fatalf("gorbital.yaml after the step:\n%s", m)
+			}
+			test := readFile(t, filepath.Join(dir, "internal", "modules", "leaflets", "leaflets_test.go"))
+			if strings.Contains(test, "authhttp") || !strings.Contains(test, `gorbital.Grants("user"`) {
+				t.Fatalf("the leaflets test isn't the variant without sign-in:\n%s", test)
+			}
 			continue
 		}
 		if code, out, errOut := runOrb(t, append(args, "--allow-dirty", "--no-input")...); code != 0 {
@@ -409,9 +487,9 @@ func writeTicketPolicy(t *testing.T, dir string) {
 	path := filepath.Join(dir, "internal", "modules", "tickets", "policy.go")
 	src := readFile(t, path)
 	src = strings.ReplaceAll(src, `"gorbital.dev/gorbital"`, `"gorbital.dev/actor"`)
-	for _, method := range []string{"CanRead", "CanWrite"} {
+	for method, body := range map[string]string{"CanRead": ownerCheck, "CanWrite": openOwnerCheck} {
 		decl := "func (p Policy) " + method + "(ctx context.Context, ticket domain.Ticket) error {\n"
-		src = strings.Replace(src, decl+"\treturn gorbital.ErrNotImplemented", decl+ownerCheck, 1)
+		src = strings.Replace(src, decl+"\treturn gorbital.ErrNotImplemented", decl+body, 1)
 	}
 	filter := "func (p Policy) Filter(ctx context.Context, q *repository.Query) error {\n"
 	src = strings.Replace(src, filter+"\treturn gorbital.ErrNotImplemented", filter+ownerFilter, 1)
@@ -421,13 +499,193 @@ func writeTicketPolicy(t *testing.T, dir string) {
 	writeFile(t, path, src)
 }
 
-// The bodies writeTicketPolicy puts in place of the stubs.
+// The bodies writeTicketPolicy puts in place of the stubs. CanWrite also
+// depends on the ticket's state, as real rules do ("until it is
+// delivered"): a closed ticket is final, so nobody changes it, deletes it
+// or closes one, and the refusal is domain.ErrInvalidTicket, which
+// policy.go documents for "you may change it, but not into this".
+// writeTicketStateTest checks the use cases against that.
 const (
 	ownerCheck = "\tif a, ok := actor.From(ctx); !ok || a.ID != ticket.CreatedBy {\n" +
 		"\t\treturn domain.ErrTicketNotFound\n\t}\n\treturn nil"
+	openOwnerCheck = "\tif a, ok := actor.From(ctx); !ok || a.ID != ticket.CreatedBy {\n" +
+		"\t\treturn domain.ErrTicketNotFound\n\t}\n" +
+		"\tif ticket.State == domain.StateClosed {\n\t\treturn domain.ErrInvalidTicket\n\t}\n\treturn nil"
 	ownerFilter = "\ta, ok := actor.From(ctx)\n\tif !ok {\n\t\treturn domain.ErrUnauthenticated\n\t}\n" +
 		"\tq.And(\"created_by = ?\", a.ID)\n\treturn nil"
 )
+
+// writeTicketStateTest adds the tests a developer writes once the ticket
+// policy depends on state, which a generated module can't write for
+// itself. They hold the use cases to what the policy is told: an update is
+// asked about the ticket it would store, so it can't close one, and a
+// delete is asked about the row it has locked, so nothing can change the
+// ticket between the policy's answer and the delete. Each fails against a
+// use case that asks about the wrong ticket or doesn't hold the row.
+func writeTicketStateTest(t *testing.T, dir string) {
+	t.Helper()
+	module := ""
+	for line := range strings.Lines(readFile(t, filepath.Join(dir, "go.mod"))) {
+		if rest, ok := strings.CutPrefix(line, "module "); ok {
+			module = strings.TrimSpace(rest)
+			break
+		}
+	}
+	if module == "" {
+		t.Fatal("the app's go.mod has no module line")
+	}
+	writeFile(t, filepath.Join(dir, "internal", "modules", "tickets", "state_test.go"),
+		strings.ReplaceAll(ticketStateTest, "example.com/app", module))
+}
+
+// ticketStateTest is writeTicketStateTest's file, for the app whose module
+// path is example.com/app. It reuses newApp, apiTicket and collection from
+// the module's generated tests.
+const ticketStateTest = `package tickets_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gorbital.dev/actor"
+	"gorbital.dev/gorbital/gorbitaltest"
+
+	"example.com/app/internal/modules/tickets"
+	"example.com/app/internal/modules/tickets/domain"
+	"example.com/app/internal/modules/tickets/repository"
+	"example.com/app/internal/modules/tickets/usecase"
+)
+
+// TestUpdateCantCloseATicket checks that an update asks the policy about
+// the ticket it would store, and not only the one it found: the policy
+// refuses a closed ticket with domain.ErrInvalidTicket, as policy.go
+// documents for "you may change it, but not into this", so an owner may
+// change an open one but not close it, as they couldn't create one closed.
+func TestUpdateCantCloseATicket(t *testing.T) {
+	app := newApp(t)
+	ada := app.As(gorbitaltest.User("usr_ada", usecase.PermRead, usecase.PermWrite))
+	ada.Post(collection, map[string]any{"subject": "Born closed", "state": "closed"}).AssertProblem(t, http.StatusUnprocessableEntity, "validation_failed")
+
+	var ticket apiTicket
+	ada.Post(collection, map[string]any{"subject": "Website"}).JSON(t, &ticket)
+	item := collection + "/" + ticket.ID
+	ada.Patch(item, map[string]any{"version": 1, "state": "closed"}).AssertProblem(t, http.StatusUnprocessableEntity, "validation_failed")
+	ada.Patch(item, map[string]any{"version": 1, "subject": "Closed in passing", "state": "closed"}).AssertProblem(t, http.StatusUnprocessableEntity, "validation_failed")
+
+	var after apiTicket
+	ada.Get(item).JSON(t, &after)
+	if after != ticket {
+		t.Errorf("after the refused updates the ticket is %+v, want it unchanged: %+v", after, ticket)
+	}
+	ada.Patch(item, map[string]any{"version": 1, "subject": "Renamed"}).AssertStatus(t, http.StatusOK)
+}
+
+// TestWritesDecideOnTheLockedRow checks that update and delete ask the
+// policy about a row nothing else can change until they are done: while
+// the policy decides, another transaction tries to lock the ticket, and
+// must find it locked. Otherwise it could close the ticket between the
+// policy's answer and the write, and the write would go ahead on a ticket
+// the policy refuses.
+func TestWritesDecideOnTheLockedRow(t *testing.T) {
+	app := newApp(t)
+	ada := app.As(gorbitaltest.User("usr_ada", usecase.PermRead, usecase.PermWrite))
+	deps := app.App().Deps()
+	probe := &lockProbe{db: deps.DB}
+	svc := usecase.NewService(repository.NewStore(deps.DB, probe), probe, deps.Audit, deps.Logger)
+	ctx := actor.With(context.Background(), actor.Actor{Kind: actor.KindUser, ID: "usr_ada", Permissions: []string{usecase.PermRead, usecase.PermWrite}})
+
+	for name, write := range map[string]func(id string) error{
+		"update": func(id string) error {
+			subject := "Renamed"
+			_, err := svc.UpdateTicket(ctx, id, usecase.UpdateTicketInput{Version: 1, Changes: domain.Changes{Subject: &subject}})
+			return err
+		},
+		"delete": func(id string) error { return svc.DeleteTicket(ctx, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ticket apiTicket
+			ada.Post(collection, map[string]any{"subject": "Locked for " + name}).JSON(t, &ticket)
+			probe.asked, probe.unlocked, probe.err = 0, 0, nil
+			if err := write(ticket.ID); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if probe.asked == 0 {
+				t.Fatalf("%s didn't ask the policy", name)
+			}
+			if probe.unlocked > 0 {
+				t.Errorf("another transaction could lock the ticket while the policy decided whether it may %s it: the use case doesn't hold the row it asks about", name)
+			}
+			if probe.err != nil {
+				t.Errorf("lock the ticket: %v, want lock_not_available (55P03)", probe.err)
+			}
+		})
+	}
+}
+
+// TestPolicyErrorsReachTheCaller checks that every error policy.go may
+// return reaches the caller as itself: a policy that finds nobody signed in
+// is a 401 on every operation, not a 500 on all but create.
+func TestPolicyErrorsReachTheCaller(t *testing.T) {
+	app := newApp(t)
+	ada := app.As(gorbitaltest.User("usr_ada", usecase.PermRead, usecase.PermWrite))
+	var ticket apiTicket
+	ada.Post(collection, map[string]any{"subject": "Website"}).JSON(t, &ticket)
+	deps := app.App().Deps()
+	for _, refusal := range []error{domain.ErrUnauthenticated, domain.ErrTicketNotFound, domain.ErrInvalidTicket} {
+		policy := refuse{err: refusal}
+		svc := usecase.NewService(repository.NewStore(deps.DB, tickets.Policy{}), policy, deps.Audit, deps.Logger)
+		ctx := actor.With(context.Background(), actor.Actor{Kind: actor.KindUser, ID: "usr_ada"})
+		subject := "Renamed"
+		for op, err := range map[string]error{
+			"create": func() error { _, err := svc.CreateTicket(ctx, domain.TicketFields{Subject: "New"}); return err }(),
+			"get":    func() error { _, err := svc.GetTicket(ctx, ticket.ID); return err }(),
+			"update": func() error {
+				_, err := svc.UpdateTicket(ctx, ticket.ID, usecase.UpdateTicketInput{Version: 1, Changes: domain.Changes{Subject: &subject}})
+				return err
+			}(),
+			"delete": svc.DeleteTicket(ctx, ticket.ID),
+		} {
+			if !errors.Is(err, refusal) {
+				t.Errorf("%s with a policy returning %v = %v, want that error", op, refusal, err)
+			}
+		}
+	}
+}
+
+// refuse is a policy that refuses everything with err.
+type refuse struct{ err error }
+
+func (r refuse) CanRead(context.Context, domain.Ticket) error  { return r.err }
+func (r refuse) CanWrite(context.Context, domain.Ticket) error { return r.err }
+
+// lockProbe is the module's policy, which also tries to lock the ticket
+// from another connection whenever it is asked whether it may be changed.
+type lockProbe struct {
+	tickets.Policy
+	db       *pgxpool.Pool
+	asked    int
+	unlocked int   // the times the other connection locked the ticket
+	err      error // a failure to lock it other than lock_not_available
+}
+
+func (p *lockProbe) CanWrite(ctx context.Context, ticket domain.Ticket) error {
+	p.asked++
+	_, err := p.db.Exec(context.WithoutCancel(ctx), "SELECT 1 FROM tickets WHERE id = $1 FOR UPDATE NOWAIT", ticket.ID)
+	var pgErr *pgconn.PgError
+	switch {
+	case err == nil:
+		p.unlocked++
+	case !errors.As(err, &pgErr) || pgErr.Code != "55P03":
+		p.err = err
+	}
+	return p.Policy.CanWrite(ctx, ticket)
+}
+`
 
 // addRowLevelSecurity adds the multi-tenant apps' row-level security
 // migration (orb add rls's file) to the app in dir, as its next migration.
