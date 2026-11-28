@@ -2,9 +2,11 @@ name: Fuzz
 
 # Runs every Go fuzz test (func FuzzXxx(f *testing.F)) in every module with
 # scripts/fuzz.sh: 15 seconds per target on pull requests and pushes, 5
-# minutes per target nightly. Failing inputs are uploaded as the
-# fuzz-failures artifact; commit one under the package's testdata/fuzz with
-# the fix, as a regression seed.
+# minutes per target nightly, split across four jobs so the nightly fits in
+# a job's time limit (about 8 targets, 45 minutes, each). Failing inputs are
+# uploaded as the fuzz-failures-<shard> artifact, also when a job is
+# cancelled or runs out of time; commit one under the package's
+# testdata/fuzz with the fix, as a regression seed.
 
 on:
   push:
@@ -28,9 +30,13 @@ concurrency:
 
 jobs:
   fuzz:
-    name: fuzz every target
+    name: fuzz shard ${{ matrix.shard }} of 4
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,11 +49,12 @@ jobs:
         env:
           FUZZTIME: ${{ github.event_name == 'schedule' && '5m' || github.event_name == 'workflow_dispatch' && inputs.fuzztime || '15s' }}
           FUZZ_FAILURES: ${{ runner.temp }}/fuzz-failures
+          FUZZ_SHARD: ${{ matrix.shard }}/4
         run: scripts/fuzz.sh
       - name: upload failing inputs
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: fuzz-failures
+          name: fuzz-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/fuzz-failures/
           if-no-files-found: ignore
