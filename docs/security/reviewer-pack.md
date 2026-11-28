@@ -2,7 +2,7 @@
 
 For the external security review that `v1.0.0` waits on ([ADR-0053](../adr/0053-internal-security-review.md)). It says what to review, where the code for each area is, what earlier reviews found and what they left open, and how to get a working copy running. It describes the repository as of the v0.3.6 release.
 
-The three earlier reviews were internal. They were produced with automated review tooling working for the maintainer, and no person outside the project, or second maintainer, has checked their findings. Treat their conclusions as claims to test, not as settled.
+The three earlier reviews were done by the project, not by an independent party. The v0.3 review was produced with automated review tooling working for the maintainer. No person outside the project, and no second maintainer, has checked any of their findings. Treat their conclusions as claims to test, not as settled.
 
 ## What to review
 
@@ -20,13 +20,13 @@ Around those, and in scope if time allows: `/ops` (`gorbital/opshttp`), the HTTP
 ## Read first
 
 1. [Architecture](../architecture.md): what the framework owns and what it leaves to the app.
-2. [Threat model](../adr/0029-threat-model.md): assets, trust boundaries and every threat with its control. Each row says how the control is tested.
+2. [Threat model](../adr/0029-threat-model.md): assets, trust boundaries and every threat with its control and the milestone that added it. The reviews list the claims they found no test for ([v0.2](2026-09-v0.2-internal-review.md#phase-threat-model-claims), [v0.3](2026-11-v0.3-internal-review.md#threat-model-claims)).
 3. [ADR-0088](../adr/0088-scope-tenancy-as-a-contract.md) (the scope contract), [ADR-0089](../adr/0089-sign-in-profiles.md) (sign-in profiles: the methods an app serves) and [ADR-0091](../adr/0091-resource-access-policies.md) (per-module access). These are the v0.3 decisions and the newest code.
 4. The internal reviews, oldest first: [v0.1](2026-09-internal-review.md), [the v0.2 diff](2026-09-v0.2-internal-review.md), [the v0.3 diff](2026-11-v0.3-internal-review.md). Each has a status per finding and a section of threat-model claims it checked against the tests.
 
 ## What is known and left open
 
-The earlier reviews' findings are fixed with a regression test, except the ones below. These are known, and the review is welcome to say they are worse than stated.
+The earlier reviews' code findings are fixed with a regression test, and their documentation findings by correcting the documents, except the ones below. Each review's own status column has the detail. These are known, and the review is welcome to say they are worse than stated.
 
 | ID | What | Where it is written up |
 |---|---|---|
@@ -38,6 +38,10 @@ The earlier reviews' findings are fixed with a regression test, except the ones 
 | CLI-3 | `gorbital.lock` records the library's hash, not an ejected copy's, so an edited ejected module is invisible to `orb doctor` | [v0.2 review](2026-09-v0.2-internal-review.md) |
 | Named-scope tables at start-up | In an app with a named scope (`orb new --scope merchant`), the start-up check for tables without row-level security looks at `org_id` only, so a `merchant_id` table without a policy isn't reported. `orb add rls` itself covers those tables | [Row-level security](../guides/row-level-security.md#the-database-role) |
 | Log redaction | The jobs log handler checks a value's rendering and then lets the inner handler render it again; a value whose rendering changes between the two could show an address | `modules/jobs/redact_log.go`, threat model row 19 |
+| AUTH-3 | Turning a sign-in method off leaves its rows and some of its effects: with TOTP off, a user who enrolled can't finish signing in, and a `platform_admin` gets `mfa_required` on `/ops`. Documented, not changed | [v0.3 review](2026-11-v0.3-internal-review.md), [Configuring sign-in](../guides/configuring-sign-in.md) |
+| Known before the v0.3 review | JWKS documents past 100 keys are truncated; the Dev Portal's SQL runner acts on any `DATABASE_URL` (F11); generated apps ship no CI | [v0.3 review](2026-11-v0.3-internal-review.md) (its opening list) |
+| Accepted risks | Risks the project accepted in writing, with the reason | [v0.1 review](2026-09-internal-review.md#accepted-risks), [threat model, residual risk](../adr/0029-threat-model.md#residual-risk) |
+| Unbacked claims | Threat-model claims the v0.2 review found no test for or only a weak one, `modules/jwt` against real providers, and the bearer subject namespace | [v0.2 review, what remains](2026-09-v0.2-internal-review.md#what-remains-for-the-external-review) |
 | Repository settings | The release environment, tag rulesets, `CODEOWNERS` teams, domain hardening and required 2FA live outside the repository | [v0.1 review, open maintainer actions](2026-09-internal-review.md#open-maintainer-actions) |
 
 ## Where we would most like a second opinion
@@ -61,7 +65,7 @@ export GORBITAL_TEST_MAILPIT_SMTP=127.0.0.1:51025
 export GORBITAL_TEST_MAILPIT_URL=http://127.0.0.1:58025
 ```
 
-The repository is many Go modules. To run one module's tests, change into its directory, for example `cd modules/auth && go test -race ./...`. [CONTRIBUTING.md](../../CONTRIBUTING.md#set-up) lists them all and has the rest of the setup.
+The repository is many Go modules. To run one module's tests, change into its directory, for example `cd modules/auth && go test -race ./...`. Every directory with a `go.mod` is one; `find . -name go.mod -not -path './.examples/*'` lists them, and CI's matrix in `.github/workflows/ci.yml` names them all. [CONTRIBUTING.md](../../CONTRIBUTING.md#set-up) has the rest of the setup.
 
 To try a generated app:
 
@@ -71,7 +75,7 @@ cd cli && go build -o /tmp/orb ./cmd/orb && cd ..
 cd shop && /tmp/orb dev
 ```
 
-`examples/` holds the golden apps that the templates are generated from. `examples/shelfie` is an app on `gorbital.Main` with modules of each scope.
+`examples/` holds the golden apps that the templates are generated from. `examples/shelfie` is an app on `gorbital.Main` with user and organisation modules; `orb gen module --scope public` and `--scope custom` show the other two scopes, and `TestGeneratedCodePasses` in `cli/internal/cli` builds and runs all four.
 
 ## Reporting
 

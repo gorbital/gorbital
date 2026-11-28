@@ -116,31 +116,45 @@ func (a *Authorizer) AuthorizeScope(ctx context.Context, scopeID, permission str
 		// a failed lookup.
 		return scoped, err
 	}
-	// A member whose role doesn't grant permission. scoped acts in scopeID
-	// with the role's permissions; start from it, never from ctx.
+	// A member whose role doesn't grant permission. Start from the actor the
+	// role check put in scoped, never from ctx, and only if it acts in
+	// scopeID: a role check that refuses without scoping hands back the
+	// caller's platform actor, with its platform permissions.
 	acting, _ := actor.From(scoped)
-	if acting.Kind != actor.KindUser {
-		return scoped, err // service accounts and jobs get no per-user grants
+	if acting.Kind != actor.KindUser || acting.OrgID != scopeID {
+		return scoped, err // service accounts, jobs and unscoped refusals get no grants
 	}
-	extra, lookupErr := a.grants.For(ctx, acting.ID, scopeID) // your table
+	// Your table. strong are the grants that need a second factor, as the
+	// permissions of a role marked RequireMFA do.
+	extra, strong, lookupErr := a.grants.For(ctx, acting.ID, scopeID)
 	if lookupErr != nil {
 		return scoped, lookupErr
 	}
-	if slices.ContainsFunc(extra, func(p string) bool { return strings.HasPrefix(p, "ops.") }) {
-		return scoped, fmt.Errorf("per-user grant of an operator permission: %v", extra)
+	all := slices.Concat(extra, strong)
+	if slices.ContainsFunc(all, func(perm string) bool { return strings.HasPrefix(perm, "ops.") }) {
+		return scoped, fmt.Errorf("per-user grant of an operator permission: %v", all)
 	}
-	// An API key keeps only the grants its scopes allow, as for its roles.
+	// A session verified with a second factor gets the strong grants; any
+	// other caller has them held back as step-up. Restrict gives an API key
+	// only the grants its scopes allow, and never the held ones.
 	p, _ := auth.PrincipalFrom(ctx)
-	extra, _ = p.Restrict(extra, nil)
-	if !slices.Contains(extra, permission) {
-		return scoped, err
+	var held []string
+	if p.MFAVerified && !p.APIKey() {
+		extra = all
+	} else {
+		held = strong
 	}
-	acting.Permissions = append(slices.Clone(acting.Permissions), extra...)
-	return actor.With(scoped, acting), nil
+	extra, held = p.Restrict(extra, held)
+	acting.Permissions = slices.Concat(acting.Permissions, extra)
+	acting.StepUp = slices.Concat(acting.StepUp, held)
+	scoped = actor.With(scoped, acting)
+	return scoped, actor.Require(scoped, permission)
 }
 ```
 
-Append only when the role check said `actor.ErrForbidden`. Any other error means the caller isn't a member of this scope, the scope is gone, or the permission needs a second factor the session doesn't have, and a grant row must not override that. Start from the context the role check returned, so the platform permissions of the caller (an operator's `ops.*`, say) are not carried into the scope, and pass the grants through `Restrict` so an API key gets no more than its scopes allow. The framework checks only that the returned actor acts in `scopeID`; everything else here is your authorizer's job.
+Append only when the role check said `actor.ErrForbidden`. Any other error means the caller isn't a member of this scope, the scope is gone, or the permission needs a second factor the session doesn't have, and a grant row must not override that. Start from the actor the role check returned, and only when it acts in `scopeID`, so the caller's platform permissions (an operator's `ops.*`, say) are not carried into the scope. `orgs.Authorize` returns that actor along with `ErrForbidden`; an authorizer of your own that returns `ctx` instead gets no grants here, which is the safe side.
+
+A grant row has no role, so nothing marks it as needing a second factor unless your table does. Keep those grants apart (`strong` above): only a session verified with a second factor gets them, and any other caller has them held back as step-up, so it gets `mfa_required` as it would for a role marked `RequireMFA`. `Restrict` gives an API key only the grants its scopes allow, and never the held ones. A bearer token from another issuer (`modules/jwt`) carries no `auth.Principal`: its token's scopes don't limit the grants, as they don't limit its roles, and it never gets the strong ones. The last line checks the permission with `actor.Require`, so the caller gets the error the guard maps. The framework checks only that the returned actor acts in `scopeID`; everything else here is your authorizer's job.
 
 Two warnings, and they are the whole feature:
 
