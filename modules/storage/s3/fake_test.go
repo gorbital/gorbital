@@ -181,6 +181,12 @@ func TestServiceErrorsMapToTheStorageErrors(t *testing.T) {
 		{"copy a missing object", func() error { _, err := s.Copy(ctx, "missing.txt", "copy.txt"); return err }(), storage.ErrNotFound},
 		{"a 404 under another code", func() error { _, err := s.Copy(ctx, "missing.txt", "gone.txt"); return err }(), storage.ErrNotFound},
 		{"ping a missing bucket", func() error { m, _ := newFakeStore(t, "missing-bucket"); return m.Ping(ctx) }(), storage.ErrUnavailable},
+		{"put into a missing bucket", func() error {
+			m, _ := newFakeStore(t, "missing-bucket")
+			_, err := m.Put(ctx, "a.txt", strings.NewReader("x"), 1, storage.PutOptions{})
+			return err
+		}(), storage.ErrUnavailable},
+		{"delete a forbidden object", s.Delete(ctx, "denied.txt"), storage.ErrUnavailable},
 	}
 	for _, tt := range tests {
 		if !errors.Is(tt.err, tt.want) {
