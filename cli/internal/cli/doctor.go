@@ -196,7 +196,7 @@ func (d *doctor) toolchain(ctx context.Context) {
 	}
 
 	if warning := toolchainWarning(runtime.Version()); warning != "" {
-		d.add(doctorWarn, "orb", warning, "install Go "+minimumGo+" or newer, then run go install for orb again")
+		d.add(doctorWarn, "orb", warning, "install the latest Go patch release, then run go install for orb again")
 	} else {
 		d.add(doctorOK, "orb", Version+" built with "+runtime.Version(), "")
 	}

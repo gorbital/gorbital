@@ -22,8 +22,9 @@ import (
 // the modulus size: an 11 KB token with a 16384-bit junk key cost about half
 // a second of CPU to refuse (GHSA-mgcc-cww5-fp2q). Later releases refuse
 // private parameters and moduli over 4096 bits while parsing the header. The
-// reasons below are those releases' errors, so this test fails if a go.mod
-// falls back to a vulnerable version.
+// reasons below are v4.1.9's wording, so this test fails if modules/jwt's
+// go.mod falls back to a vulnerable version, and needs its reasons checked
+// when go-jose is upgraded.
 func TestVerifyEmbeddedJWK(t *testing.T) {
 	testKeys()
 	c := newClock()
@@ -95,6 +96,11 @@ func TestVerifyEmbeddedJWK(t *testing.T) {
 	if _, err := a.Verify(context.Background(), embeddedByProvider); err != nil {
 		t.Fatalf("Verify(the provider's token with its key embedded) = %v; want valid", err)
 	}
+	// An "alg" the sender made 11 KB long: go-jose quotes it in its error.
+	longAlg := func() string {
+		h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"` + strings.Repeat("A", 11<<10) + `"}`))
+		return h + "." + payload + ".c2ln"
+	}()
 	// An unknown kid the sender made 11 KB long: the refusal quotes it, and
 	// the middleware logs the refusal.
 	longKID := sign(t, rsaKey, strings.Repeat("k", 11<<10), jose.RS256, claims(now))
@@ -106,12 +112,19 @@ func TestVerifyEmbeddedJWK(t *testing.T) {
 		{"16384-bit modulus in the jwk header", oversized, "unsupported key type"},
 		{"signed by the key in its own jwk header", selfSigned, "error in cryptographic primitive"},
 		{"an 11 KB kid", longKID, "no key"},
+		{"an 11 KB alg", longAlg, "unexpected signature algorithm"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if len(tt.token) > MaxTokenBytes {
 				t.Fatalf("token is %d bytes; the case must fit under MaxTokenBytes (%d) to reach the parser", len(tt.token), MaxTokenBytes)
 			}
 			_, err := a.Verify(context.Background(), tt.token)
+			if tt.reason == "unexpected signature algorithm" {
+				var unexpected *jose.ErrUnexpectedSignatureAlgorithm
+				if !errors.As(err, &unexpected) {
+					t.Errorf("Verify() error = %v; want it to still wrap go-jose's error", err)
+				}
+			}
 			if !errors.Is(err, ErrInvalidToken) || !strings.Contains(err.Error(), tt.reason) {
 				t.Fatalf("Verify() error = %v, want ErrInvalidToken with %q", err, tt.reason)
 			}

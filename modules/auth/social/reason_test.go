@@ -17,7 +17,8 @@ func TestInvalidKeepsTheReasonShort(t *testing.T) {
 		t.Fatalf("invalid() = %v, want ErrInvalidToken", err)
 	}
 	reason := strings.TrimPrefix(err.Error(), ErrInvalidToken.Error()+": ")
-	if len(reason) > maxReasonBytes+len("…") || !utf8.ValidString(reason) || !strings.HasSuffix(reason, "…") {
+	if len(reason) > maxReasonBytes+len("…") || !utf8.ValidString(reason) || !strings.HasSuffix(reason, "…") ||
+		!strings.HasPrefix(quoted.Error(), strings.TrimSuffix(reason, "…")) || len(reason) < maxReasonBytes-utf8.UTFMax {
 		t.Errorf("reason is %d bytes (valid UTF-8: %v): %q; want at most %d bytes, cut and marked", len(reason), utf8.ValidString(reason), reason, maxReasonBytes)
 	}
 	if short := invalid(errors.New("oidc: token is expired")); !strings.HasSuffix(short.Error(), ": oidc: token is expired") {

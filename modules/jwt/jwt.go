@@ -326,7 +326,7 @@ func (a *Authenticator) Verify(ctx context.Context, token string) (Claims, error
 	if err != nil {
 		// The parser's errors can quote the token's header, which the
 		// sender chose; the reason is logged, so keep it short.
-		return Claims{}, fmt.Errorf("%w: %s", ErrInvalidToken, shortReason(err))
+		return Claims{}, fmt.Errorf("%w: %w", ErrInvalidToken, shortError{err})
 	}
 	if len(tok.Headers) != 1 {
 		return Claims{}, fmt.Errorf("%w: expected one signature", ErrInvalidToken)
@@ -518,8 +518,12 @@ func bearerToken(r *http.Request) (string, bool) {
 // maxReasonBytes bounds the text a library error adds to a refusal.
 const maxReasonBytes = 160
 
-// shortReason returns err's text cut to maxReasonBytes on a rune boundary.
-func shortReason(err error) string { return shorten(err.Error(), maxReasonBytes) }
+// shortError is err with its text cut to maxReasonBytes; errors.Is and
+// errors.As still see err.
+type shortError struct{ err error }
+
+func (e shortError) Error() string { return shorten(e.err.Error(), maxReasonBytes) }
+func (e shortError) Unwrap() error { return e.err }
 
 // shorten returns s cut to at most n bytes on a rune boundary, marked "…"
 // when cut.

@@ -82,26 +82,45 @@ Every question has a flag; pass --yes to accept defaults without questions.
 Run "orb <command> -h" for a command's flags.
 `
 
-// minimumGo is the oldest Go release orb should be built with. orb writes
-// apps' files through os.Root so no path or symlink escapes the app (ADR-0029,
-// threat 3), which needs Go 1.26.5 (GO-2026-4602, GO-2026-4864,
-// GO-2026-4970), and the Dev Portal is an HTTP server on loopback, whose
-// net/http, crypto/tls and crypto/x509 fixes run to Go 1.26.11 (GO-2026-6859
-// the latest). go.mod keeps go 1.26.0 (ADR-0015), so go install accepts older
-// toolchains: orb version and orb doctor warn instead. Raise it when a Go
-// patch release fixes something orb calls.
-const minimumGo = "1.26.11"
+// minimumGo is the oldest patch release of each Go minor orb should be built
+// with, and minimumGo[""] the oldest release at all. orb writes apps' files
+// through os.Root so no path or symlink escapes the app (ADR-0029, threat
+// 3), whose fixes run to 1.26.9 (GO-2026-6604), and the Dev Portal is an
+// HTTP server on loopback, whose net/http, crypto/tls and crypto/x509 fixes
+// run to 1.26.11 and 1.27.4 (GO-2026-6859 the latest). go.mod keeps go
+// 1.26.0 (ADR-0015), so go install accepts older toolchains: orb version
+// and orb doctor warn instead. Raise an entry when a Go patch release fixes
+// something orb calls, and add one for each new minor.
+var minimumGo = map[string]string{"": "1.26.11", "1.26": "1.26.11", "1.27": "1.27.4"}
+
+// minimumGoFor returns the release a toolchain at have should be at least:
+// the floor of its minor when there is one, and otherwise the overall floor,
+// which a later minor than any listed passes.
+func minimumGoFor(have string) string {
+	parts := strings.SplitN(have, ".", 3)
+	if len(parts) >= 2 {
+		minor := parts[0] + "." + strings.TrimFunc(parts[1], func(r rune) bool { return r < '0' || r > '9' })
+		if v, ok := minimumGo[minor]; ok {
+			return v
+		}
+	}
+	return minimumGo[""]
+}
 
 // toolchainWarning returns a warning when goVersion, as runtime.Version
-// reports it, is a Go release older than minimumGo, and "" otherwise,
-// including for development toolchains.
+// reports it, is a Go release older than minimumGoFor allows, and ""
+// otherwise, including for development toolchains.
 func toolchainWarning(goVersion string) string {
 	release, _, _ := strings.Cut(goVersion, " ")
 	have, ok := strings.CutPrefix(release, "go")
-	if !ok || versionAtLeast(have, minimumGo) {
+	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("orb was built with %s, which lacks security fixes orb relies on; reinstall it with Go %s or newer (the latest patch release)", release, minimumGo)
+	want := minimumGoFor(have)
+	if versionAtLeast(have, want) {
+		return ""
+	}
+	return fmt.Sprintf("orb was built with %s, which lacks security fixes orb relies on; reinstall it with Go %s or newer (the latest patch release)", release, want)
 }
 
 // usageError is an error in how orb was invoked (exit code 2).

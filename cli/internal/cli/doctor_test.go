@@ -111,7 +111,7 @@ func TestDoctorOnANewApp(t *testing.T) {
 		wantOrb = doctorWarn
 	}
 	if c := check(res, "orb"); c.Status != wantOrb {
-		t.Errorf("orb = %+v, want a warning only when orb was built with a Go older than %s", c, minimumGo)
+		t.Errorf("orb = %+v, want a warning only when orb was built with a Go older than %s", c, minimumGo[""])
 	}
 	if c := check(res, "gorbital.lock"); !strings.Contains(c.Detail, "0 of") {
 		t.Errorf("lock detail = %q, want no edited files", c.Detail)
@@ -249,15 +249,18 @@ func TestDoctorOnAMinimalApp(t *testing.T) {
 }
 
 // TestToolchainWarning: orb built with a Go release that lacks the os.Root
-// or net/http fixes warns (CLI-7); newer releases and development toolchains
-// don't.
+// or net/http fixes of its minor warns (CLI-7); newer releases, a minor
+// newer than any listed, and development toolchains don't.
 func TestToolchainWarning(t *testing.T) {
 	for version, warns := range map[string]bool{
 		"go1.26.0": true, "go1.26.4": true, "go1.26rc1": true, "go1.26.5": true, "go1.26.10": true,
-		"go1.26.11": false, "go1.26.12": false, "go1.27.0": false, "go1.27rc2": false,
+		"go1.26.11": false, "go1.26.12": false,
+		"go1.27.0": true, "go1.27.3": true, "go1.27rc2": false, "go1.27.4": false, "go1.27.10": false,
+		"go1.28.0": false, "go1.25.9": true,
 		"go1.26.5 X:boringcrypto": true, "go1.26.11 X:boringcrypto": false, "devel go1.27-abcdef": false,
 	} {
-		if got := toolchainWarning(version); (got != "") != warns || warns && !strings.Contains(got, version) {
+		release, _, _ := strings.Cut(version, " ")
+		if got := toolchainWarning(version); (got != "") != warns || warns && !strings.Contains(got, release) {
 			t.Errorf("toolchainWarning(%q) = %q, want a warning: %v", version, got, warns)
 		}
 	}

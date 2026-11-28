@@ -292,7 +292,7 @@ func TestAuthoritativeEmail(t *testing.T) {
 // checkClientSecret verifies an Apple client secret JWT.
 func checkClientSecret(t *testing.T, secret string, key *ecdsa.PrivateKey, clientID string) {
 	t.Helper()
-	obj, err := jose.ParseSigned(secret, []jose.SignatureAlgorithm{jose.ES256})
+	obj, err := jose.ParseSignedCompact(secret, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
 		t.Fatalf("client secret %q: %v", secret, err)
 	}

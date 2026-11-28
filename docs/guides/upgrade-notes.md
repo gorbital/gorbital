@@ -21,7 +21,7 @@ go get github.com/go-jose/go-jose/v4@v4.1.9 go.opentelemetry.io/otel@v1.47.0 go.
 go mod tidy
 ```
 
-Build and deploy with the latest Go patch release (1.26.11 or newer).
+Build and deploy with the latest Go patch release (1.26.11 or newer, or 1.27.4 or newer on Go 1.27).
 
 ## Upgrading to v0.3.0
 
