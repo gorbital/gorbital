@@ -78,6 +78,13 @@ var innerHandlers = []struct {
 
 // jsonError fails MarshalJSON with an address in the error, which
 // JSONHandler prints in the value's place.
+// idMarshaler is a json.Marshaler with no String method. json.RawMessage
+// isn't used here: from Go 1.27 it is jsontext.Value, a Stringer, which the
+// handler always logs as its redacted text.
+type idMarshaler struct{}
+
+func (idMarshaler) MarshalJSON() ([]byte, error) { return []byte(`{"id":42}`), nil }
+
 type jsonError struct{}
 
 func (jsonError) MarshalJSON() ([]byte, error) {
@@ -344,7 +351,7 @@ func TestRedactingHandlerKeepsValuesWithoutAddresses(t *testing.T) {
 		"struct":         recipient{To: "user 42"},
 		"pointer":        &recipient{To: "user 42"},
 		"bytes":          []byte("no address here"),
-		"marshaler":      json.RawMessage(`{"id":42}`),
+		"marshaler":      idMarshaler{},
 		"nil":            nil,
 		"at sign only":   []string{"@", "a@", "@b"},
 	}
