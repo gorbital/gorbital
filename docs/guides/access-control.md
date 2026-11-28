@@ -109,23 +109,54 @@ Real applications sometimes grant one person one extra thing, and "deploy a new 
 
 ```go
 func (a *Authorizer) AuthorizeScope(ctx context.Context, scopeID, permission string) (context.Context, error) {
-	ctx, err := a.roles.AuthorizeScope(ctx, scopeID, permission)
-	if err == nil {
-		return ctx, nil
+	scoped, err := a.roles.AuthorizeScope(ctx, scopeID, permission)
+	if !errors.Is(err, actor.ErrForbidden) {
+		// Allowed, or refused for a reason no grant may override: not a
+		// member, a deleted scope, no session, a second factor required, or
+		// a failed lookup.
+		return scoped, err
 	}
-	extra, lookupErr := a.grants.For(ctx, actorID(ctx), scopeID) // your table
-	if lookupErr != nil || !slices.Contains(extra, permission) {
-		return ctx, err
+	// A member whose role doesn't grant permission. Start from the actor the
+	// role check put in scoped, never from ctx, and only if it acts in
+	// scopeID: a role check that refuses without scoping hands back the
+	// caller's platform actor, with its platform permissions.
+	acting, _ := actor.From(scoped)
+	if acting.Kind != actor.KindUser || acting.OrgID != scopeID {
+		return scoped, err // service accounts, jobs and unscoped refusals get no grants
 	}
-	if slices.ContainsFunc(extra, func(p string) bool { return strings.HasPrefix(p, "ops.") }) {
-		return ctx, fmt.Errorf("per-user grant of an operator permission: %v", extra)
+	// Your table. strong are the grants that need a second factor, as the
+	// permissions of a role marked RequireMFA do.
+	extra, strong, lookupErr := a.grants.For(ctx, acting.ID, scopeID)
+	if lookupErr != nil {
+		return scoped, lookupErr
 	}
-	// Put the actor back with the extra permissions it now holds.
-	acting, _ := actor.From(ctx)
-	acting.OrgID, acting.Permissions = scopeID, append(slices.Clone(acting.Permissions), extra...)
-	return actor.With(ctx, acting), nil
+	// A grant in both lists needs the second factor.
+	extra = slices.DeleteFunc(slices.Clone(extra), func(perm string) bool { return slices.Contains(strong, perm) })
+	all := slices.Concat(extra, strong)
+	if slices.ContainsFunc(all, func(perm string) bool { return strings.HasPrefix(perm, "ops.") }) {
+		return scoped, fmt.Errorf("per-user grant of an operator permission: %v", all)
+	}
+	// A session verified with a second factor gets the strong grants; any
+	// other caller has them held back as step-up. Restrict gives an API key
+	// only the grants its scopes allow, and never the held ones.
+	p, _ := auth.PrincipalFrom(ctx)
+	var held []string
+	if p.MFAVerified && !p.APIKey() {
+		extra = all
+	} else {
+		held = strong
+	}
+	extra, held = p.Restrict(extra, held)
+	acting.Permissions = slices.Concat(acting.Permissions, extra)
+	acting.StepUp = slices.Concat(acting.StepUp, held)
+	scoped = actor.With(scoped, acting)
+	return scoped, actor.Require(scoped, permission)
 }
 ```
+
+Append only when the role check said `actor.ErrForbidden`. Any other error means the caller isn't a member of this scope, the scope is gone, or the permission needs a second factor the session doesn't have, and a grant row must not override that. Start from the actor the role check returned, and only when it acts in `scopeID`, so the caller's platform permissions (an operator's `ops.*`, say) are not carried into the scope. `orgs.Authorize` returns that actor along with `ErrForbidden`; an authorizer of your own that returns `ctx` instead gets no grants here, which is the safe side.
+
+A grant row has no role, so nothing marks it as needing a second factor unless your table does. Keep those grants apart (`strong` above; a permission in both lists counts as strong): only a session verified with a second factor gets them, and any other caller has them held back as step-up, so it gets `mfa_required` as it would for a role marked `RequireMFA`. `Restrict` gives an API key only the grants its scopes allow, and never the held ones. A bearer token from another issuer (`modules/jwt`) carries no `auth.Principal`: its token's scopes don't limit the grants, as they don't limit its roles, and it never gets the strong ones. To keep a permission that only a role marked `RequireMFA` grants from reaching `extra` by mistake, derive `strong` from your roles rather than from the row: treat as strong every grant your catalog puts in step-up for those roles. The last line checks the permission with `actor.Require`, so the caller gets the error the guard maps. The framework checks only that the returned actor acts in `scopeID`; everything else here is your authorizer's job.
 
 Two warnings, and they are the whole feature:
 
