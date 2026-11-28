@@ -20,9 +20,6 @@ func (s *Service) CreateRecord(ctx context.Context, f domain.RecordFields) (doma
 	if err := s.policy.CanWrite(ctx, record); err != nil {
 		return domain.Record{}, err
 	}
-	if err != nil {
-		return domain.Record{}, err
-	}
 	created, err := s.store.InsertRecord(ctx, record)
 	if err != nil {
 		return domain.Record{}, storeError("create", err)

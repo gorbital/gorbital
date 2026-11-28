@@ -38,6 +38,12 @@ func (s *Service) UpdateRecord(ctx context.Context, id string, in UpdateRecordIn
 			updated = current
 			return nil
 		}
+		// Asked again about the record as the update leaves it, as Create
+		// asks about a new one: the caller may change this record, but not
+		// into one they couldn't have created.
+		if err := s.policy.CanWrite(ctx, next); err != nil {
+			return err
+		}
 		changed = fields
 		updated, err = tx.UpdateRecord(ctx, next)
 		return err

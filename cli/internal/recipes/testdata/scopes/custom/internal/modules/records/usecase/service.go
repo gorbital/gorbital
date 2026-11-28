@@ -94,8 +94,10 @@ func (s *Service) audit(ctx context.Context, action, id string, metadata map[str
 // rest, such as driver errors, which aren't API.
 func storeError(op string, err error) error {
 	known := []error{
-		// An unwritten policy is a refusal of its own, answered with 501.
-		gorbital.ErrNotImplemented,
+		// Every error policy.go may return: an unwritten policy is a
+		// refusal of its own, answered with 501, and a policy may find
+		// nobody signed in.
+		gorbital.ErrNotImplemented, domain.ErrUnauthenticated,
 		domain.ErrInvalidRecord, domain.ErrRecordNotFound,
 		domain.ErrRecordTitleTaken, domain.ErrRecordVersionConflict,
 		page.ErrInvalidSort,

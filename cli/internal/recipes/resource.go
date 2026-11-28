@@ -322,6 +322,10 @@ type ResourceOptions struct {
 	// RLS adds the row-level security policy to a tenant resource's
 	// migration, for apps that ran orb add rls (ADR-0061).
 	RLS bool
+	// NoSignIn reports an app that serves no sign-in (orb new --auth
+	// none): no account can sign up, and only an authenticator the app
+	// adds itself can carry a role.
+	NoSignIn bool
 }
 
 // ResourceData fills the resource templates (ADR-0039).
@@ -349,8 +353,12 @@ type ResourceData struct {
 	Org bool
 	// RLS reports a tenant resource whose migration forces row-level
 	// security with the tenant policy (ADR-0061).
-	RLS    bool
-	Fields []Field
+	RLS bool
+	// NoSignIn reports an app that serves no sign-in (orb new --auth
+	// none), so the generated text and tests don't assume sign-in's
+	// accounts, roles or commands.
+	NoSignIn bool
+	Fields   []Field
 }
 
 // NewResourceData validates a resource and derives every name.
@@ -391,6 +399,7 @@ func NewResourceData(module, name string, fields []Field, o ResourceOptions) (Re
 	d.Scope = scope
 	d.Org = scope == ScopeTenant
 	d.RLS = o.RLS && d.Org
+	d.NoSignIn = o.NoSignIn
 	d.Vocabulary = o.Vocabulary.withDefaults()
 	d.Var = strings.ToLower(d.Ident[:1]) + d.Ident[1:]
 	if d.IDPrefix == "" {
