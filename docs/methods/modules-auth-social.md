@@ -10,7 +10,7 @@ Package social signs people in with Google, Apple (ADR-0046) and GitHub (ADR-005
 
 The app keeps the state, nonce and PKCE verifier of a web sign-in on the server, and resolves the returned Identity to an account.
 
-A provider's signing keys are fetched on first use and cached. A token no cached key verifies, such as one signed with a key Google or Apple has just started using, fetches them again, but at most once every 30 seconds per provider, so forged tokens can't make the server call the provider for each one; in between, such a token is refused. A key set is read up to 1 MiB.
+A provider's signing keys are fetched on first use and cached. A token no cached key verifies, such as one signed with a key Google or Apple has just started using, fetches them again, but at most once every 30 seconds per provider, so forged tokens can't make the server call the provider for each one; in between, such a token is refused. Failed fetches count, so if the first one fails, the provider's ID tokens and Apple's notifications are refused for 30 seconds. The interval is measured with the configured Now: with one that never advances, the keys are never fetched again after the first fetch. A key set is read up to 1 MiB.
 
 Stability: stable (ADR-0015, ADR-0054).
 
@@ -169,7 +169,10 @@ type AppleConfig struct {
 	BundleIDs  []string
 	Endpoints  Endpoints
 	HTTPClient *http.Client
-	Now        func() time.Time
+	// Now is the clock for token ages and for the interval between fetches
+	// of the provider's keys; nil is time.Now. With a Now that never
+	// advances, the keys are never fetched again after the first fetch.
+	Now func() time.Time
 }
 ```
 
@@ -284,7 +287,10 @@ type GoogleConfig struct {
 	NativeClientIDs []string
 	Endpoints       Endpoints
 	HTTPClient      *http.Client
-	Now             func() time.Time
+	// Now is the clock for token ages and for the interval between fetches
+	// of the provider's keys; nil is time.Now. With a Now that never
+	// advances, the keys are never fetched again after the first fetch.
+	Now func() time.Time
 }
 ```
 

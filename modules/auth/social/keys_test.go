@@ -90,6 +90,9 @@ type keysServer struct {
 	mu   sync.Mutex
 	keys []signingKey
 	body []byte // served instead of the keys when set
+	// failure, when set, is how every fetch fails: "500", "garbage" (not
+	// JSON) or "drop" (the connection closed with no response).
+	failure string
 }
 
 func newKeysServer(t *testing.T, keys ...signingKey) *keysServer {
@@ -99,12 +102,25 @@ func newKeysServer(t *testing.T, keys ...signingKey) *keysServer {
 	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
 		s.hits.Add(1)
 		s.mu.Lock()
-		body := s.body
+		body, failure := s.body, s.failure
 		set := jose.JSONWebKeySet{}
 		for _, k := range s.keys {
 			set.Keys = append(set.Keys, jose.JSONWebKey{Key: &k.key.PublicKey, KeyID: k.id, Algorithm: string(jose.RS256), Use: "sig"})
 		}
 		s.mu.Unlock()
+		switch failure {
+		case "500":
+			http.Error(w, "backend error", http.StatusInternalServerError)
+			return
+		case "garbage":
+			body = []byte(`{"keys": [`)
+		case "drop":
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if body != nil {
 			_, _ = w.Write(body)
@@ -116,9 +132,24 @@ func newKeysServer(t *testing.T, keys ...signingKey) *keysServer {
 		s.hits.Add(1)
 		http.Redirect(w, r, "/keys", http.StatusFound)
 	})
+	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		http.Redirect(w, r, "/keys", http.StatusFound)
+	})
 	s.Server = httptest.NewServer(mux)
 	t.Cleanup(s.Close)
 	return s
+}
+
+func (s *keysServer) setFailure(failure string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failure = failure
 }
 
 func (s *keysServer) setKeys(keys ...signingKey) {
@@ -237,13 +268,86 @@ func TestForgedTokensDontFetchTheKeysEachTime(t *testing.T) {
 		}
 	})
 
-	t.Run("provider down", func(t *testing.T) {
+	// A failed fetch counts like any other: an unreachable or broken
+	// provider must not make every token a new request.
+	for _, failure := range []string{"500", "garbage", "drop"} {
+		t.Run("provider failing with "+failure, func(t *testing.T) {
+			srv, clock := newKeysServer(t, google), newClock()
+			srv.setFailure(failure)
+			p := srv.googleProvider(t, clock, "/keys")
+			for i := range int64(2) {
+				refuseAll(t, p, forged(t, clock, google.id, n))
+				refuseAll(t, p, []string{google.sign(t, google.id, idClaims(clock))})
+				wantHits(t, srv, 1+i, "failed fetches within an interval")
+				clock.Advance(refetch)
+			}
+			// The provider recovers: the next interval's fetch caches the keys.
+			srv.setFailure("")
+			if err := verify(p, google.sign(t, google.id, idClaims(clock))); err != nil {
+				t.Fatalf("VerifyIDToken(valid) after the provider recovered = %v", err)
+			}
+			wantHits(t, srv, 3, "the fetch after the provider recovered")
+		})
+	}
+}
+
+// A clock that went back allows one fetch, rather than none until it has
+// caught up with the last one, then counts the interval from there.
+func TestKeysFetchAfterTheClockWentBack(t *testing.T) {
+	google := newSigningKey(t, "google-1")
+	srv, clock := newKeysServer(t, google), newClock()
+	p := srv.googleProvider(t, clock, "/keys")
+	if err := verify(p, google.sign(t, google.id, idClaims(clock))); err != nil {
+		t.Fatalf("VerifyIDToken(valid) = %v", err)
+	}
+	wantHits(t, srv, 1, "the first sign-in")
+
+	clock.Advance(-time.Hour)
+	refuseAll(t, p, forged(t, clock, google.id, 5))
+	wantHits(t, srv, 2, "forged tokens after the clock went back an hour")
+	refuseAll(t, p, forged(t, clock, google.id, 5))
+	clock.Advance(refetch - time.Second)
+	refuseAll(t, p, forged(t, clock, google.id, 5))
+	wantHits(t, srv, 2, "forged tokens within the interval of the earlier time")
+}
+
+// The keys are fetched with a copy of the app's client, so its redirect
+// policy and timeout still apply.
+func TestKeysFetchKeepsTheAppsClient(t *testing.T) {
+	google := newSigningKey(t, "google-1")
+	provider := func(t *testing.T, srv *keysServer, clock *fakeClock, path string, client *http.Client) *social.Provider {
+		t.Helper()
+		p, err := social.NewGoogle(social.GoogleConfig{
+			ClientID: keysClient, ClientSecret: "GOCSPX-secret", Endpoints: srv.endpoints(path), Now: clock.Now, HTTPClient: client,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("redirect policy", func(t *testing.T) {
 		srv, clock := newKeysServer(t, google), newClock()
-		srv.Close() // every fetch fails
-		p := srv.googleProvider(t, clock, "/keys")
-		refuseAll(t, p, forged(t, clock, google.id, n))
-		refuseAll(t, p, []string{google.sign(t, google.id, idClaims(clock))})
-		wantHits(t, srv, 0, "a closed server")
+		var refused atomic.Bool
+		p := provider(t, srv, clock, "/moved", &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			refused.Store(true)
+			return errors.New("no redirects")
+		}})
+		err := verify(p, google.sign(t, google.id, idClaims(clock)))
+		if !errors.Is(err, social.ErrInvalidToken) || !refused.Load() {
+			t.Fatalf("VerifyIDToken() through a redirect the app refuses = %v (CheckRedirect called: %t), want ErrInvalidToken", err, refused.Load())
+		}
+		wantHits(t, srv, 1, "a redirect the app refuses")
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		srv, clock := newKeysServer(t, google), newClock()
+		p := provider(t, srv, clock, "/slow", &http.Client{Timeout: 100 * time.Millisecond})
+		start := time.Now()
+		err := verify(p, google.sign(t, google.id, idClaims(clock)))
+		if !errors.Is(err, social.ErrInvalidToken) || time.Since(start) > time.Second {
+			t.Fatalf("VerifyIDToken() with a 100 ms timeout against a 2 s server = %v after %s, want ErrInvalidToken within 1s", err, time.Since(start))
+		}
 	})
 }
 

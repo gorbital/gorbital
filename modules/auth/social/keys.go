@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -24,13 +25,14 @@ const (
 // errKeysThrottled refuses a fetch of the keys within minKeysRefetch of the
 // last one. The key set keeps its cached keys and refuses only the token
 // none of them verifies.
-var errKeysThrottled = errors.New("social: keys were fetched less than 30s ago")
+var errKeysThrottled = fmt.Errorf("social: keys were fetched less than %s ago", minKeysRefetch)
 
 // keySet is a provider's key set: go-oidc's, which caches the keys and
 // verifies with them, fetching through a transport that allows one fetch
 // every minKeysRefetch and reads at most maxKeysBytes.
 type keySet struct {
-	remote *oidc.RemoteKeySet
+	// remote is go-oidc's *oidc.RemoteKeySet; tests replace it.
+	remote oidc.KeySet
 }
 
 // newKeySet returns the key set at keysURL, fetched with a copy of client.
@@ -50,8 +52,16 @@ func newKeySet(keysURL string, client *http.Client, now func() time.Time) *keySe
 // just before a fetch stored new keys, and asked for a fetch just after,
 // would be refused by the throttle with keys that verify it now cached. A
 // refused fetch means none is running, so the cache holds the last fetch's
-// keys: verify once more against them. The second attempt makes no request,
-// since the throttle refuses it too.
+// keys: verify once more against them. The second attempt usually makes no
+// request, since the throttle refuses it too; if the interval ends between
+// the two attempts, it makes the one fetch the next interval allows.
+//
+// That a refused fetch finds the cache filled relies on go-oidc storing the
+// fetched keys and clearing its in-flight fetch under one lock
+// (RemoteKeySet.keysFromRemote, oidc/jwks.go lines 217-225 in v3.21.0), and
+// the retry on go-oidc wrapping the transport's error with %w. Check both
+// when upgrading go-oidc; TestThrottledErrorReachesTheKeySet covers the
+// second.
 func (k *keySet) VerifySignature(ctx context.Context, jwt string) ([]byte, error) {
 	payload, err := k.remote.VerifySignature(ctx, jwt)
 	if errors.Is(err, errKeysThrottled) {
