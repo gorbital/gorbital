@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -277,41 +276,6 @@ func TestCheckRowLevelSecurity(t *testing.T) {
 	empty, err := postgres.CheckRowLevelSecurity(ctx, pgtest.New(t))
 	if err != nil || empty.On() || len(empty.Unprotected) != 0 {
 		t.Errorf("CheckRowLevelSecurity() on an empty database = %+v, %v", empty, err)
-	}
-}
-
-// TestCheckRowLevelSecurityForAScopeColumn: in an app whose scope keeps its
-// ID in its own column, a table holding that column with row-level security
-// off is unprotected, as an org_id table is; a nullable one isn't a tenant
-// table, and without the column the report can't know about either.
-func TestCheckRowLevelSecurityForAScopeColumn(t *testing.T) {
-	admin, roleURL := rlsDatabase(t)
-	ctx := context.Background()
-	mustExec(t, admin, `
-		SET ROLE `+rlsRole+`;
-		CREATE TABLE shops (id text PRIMARY KEY, merchant_id text NOT NULL);
-		CREATE TABLE orders (id text PRIMARY KEY, merchant_id text NOT NULL);
-		ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
-		ALTER TABLE orders FORCE ROW LEVEL SECURITY;
-		CREATE TABLE drafts (id text PRIMARY KEY, merchant_id text);
-		RESET ROLE;`)
-	role, err := pgx.Connect(ctx, roleURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer role.Close(ctx)
-
-	r, err := postgres.CheckRowLevelSecurityFor(ctx, role, "merchant_id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := postgres.RowLevelSecurityReport{Role: rlsRole, Forced: []string{"items", "orders"}, NotForced: []string{"notes"}, Unprotected: []string{"loose", "shops"}}
-	if !equalReports(r, want) {
-		t.Errorf("CheckRowLevelSecurityFor(merchant_id) = %+v, want %+v", r, want)
-	}
-	orgOnly, err := postgres.CheckRowLevelSecurity(ctx, role)
-	if err != nil || !slices.Equal(orgOnly.Unprotected, []string{"loose"}) {
-		t.Errorf("CheckRowLevelSecurity() = %+v, %v; want only loose unprotected", orgOnly, err)
 	}
 }
 

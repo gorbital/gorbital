@@ -141,8 +141,6 @@ func planAddRLS(ctx context.Context, app appInfo) (genplan.Plan, addRLSPlan, err
 		return genplan.Plan{}, addRLSPlan{}, usageError("orb add rls works in apps created with orb new --preset full --tenancy multi")
 	case err != nil:
 		return genplan.Plan{}, addRLSPlan{}, err
-	case lock.Inputs.Scope == recipes.ScopeCustom:
-		return genplan.Plan{}, addRLSPlan{}, usageError(customScopeRLS)
 	case lock.Inputs.Preset != "full" || lock.Inputs.Tenancy != recipes.TenancyMulti:
 		return genplan.Plan{}, addRLSPlan{}, usageError("row-level security separates organisations' data, and this app is single-tenant; add organisations first (orb add orgs)")
 	case lock.Inputs.RLS:

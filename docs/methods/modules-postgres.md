@@ -24,7 +24,7 @@ Stability: stable (ADR-0015, ADR-0054).
   - [`MigrationInfo`](#MigrationInfo): [`MigrationList`](#MigrationList)
   - [`MigrationState`](#MigrationState): [`Migrations`](#Migrations)
   - [`Option`](#Option): [`WithApplicationName`](#WithApplicationName), [`WithConnectTimeout`](#WithConnectTimeout), [`WithLogger`](#WithLogger), [`WithMaxConnIdleTime`](#WithMaxConnIdleTime), [`WithMaxConnLifetime`](#WithMaxConnLifetime), [`WithMaxConns`](#WithMaxConns), [`WithMeterProvider`](#WithMeterProvider), [`WithMinConns`](#WithMinConns), [`WithTracerProvider`](#WithTracerProvider)
-  - [`RowLevelSecurityReport`](#RowLevelSecurityReport): [`CheckRowLevelSecurity`](#CheckRowLevelSecurity), [`CheckRowLevelSecurityFor`](#CheckRowLevelSecurityFor), [`RowLevelSecurityReport.On`](#RowLevelSecurityReport.On)
+  - [`RowLevelSecurityReport`](#RowLevelSecurityReport): [`CheckRowLevelSecurity`](#CheckRowLevelSecurity), [`RowLevelSecurityReport.On`](#RowLevelSecurityReport.On)
 
 ## Constants
 
@@ -567,9 +567,8 @@ type RowLevelSecurityReport struct {
 	// NotForced lists tables with row-level security enabled but not
 	// forced: a role that owns one isn't limited by its policies.
 	NotForced []string
-	// Unprotected lists tables with a NOT NULL org_id column, or one of the
-	// columns given to [CheckRowLevelSecurityFor], and row-level security
-	// off.
+	// Unprotected lists tables with a NOT NULL org_id column and row-level
+	// security off.
 	Unprotected []string
 }
 ```
@@ -586,42 +585,9 @@ RowLevelSecurityReport describes row-level security in the current schema for th
 func CheckRowLevelSecurity(ctx context.Context, db DBTX) (RowLevelSecurityReport, error)
 ```
 
-CheckRowLevelSecurity reports row-level security in the current schema as the role db connects with, counting tables with a NOT NULL org\_id column as the tenant tables policies should cover. It changes nothing.
+CheckRowLevelSecurity reports row-level security in the current schema as the role db connects with. It changes nothing.
 
 *Since `v0.1.0`*
-
-<a id="CheckRowLevelSecurityFor"></a>
-
-#### func CheckRowLevelSecurityFor
-
-```go
-func CheckRowLevelSecurityFor(ctx context.Context, db DBTX, columns ...string) (RowLevelSecurityReport, error)
-```
-
-CheckRowLevelSecurityFor reports row-level security like [CheckRowLevelSecurity](#CheckRowLevelSecurity), and also counts a table with a NOT NULL column named one of columns as a tenant table, so Unprotected lists it when its row-level security is off. An app whose scope keeps its ID in its own column, such as merchant\_id, passes that column; org\_id always counts.
-
-*Since `v0.4.0 (unreleased)`*
-
-**Example**
-
-CheckRowLevelSecurityFor reports tables an app's policies should cover and don't. An app whose scope keeps its ID in merchant\_id names that column, so a merchant table without row-level security is reported as an org\_id one is.
-
-```go
-ctx := context.Background()
-pool, err := postgres.Open(ctx, config.NewSecret("postgres://localhost:5432/acme"))
-if err != nil {
-	log.Fatal(err)
-}
-defer pool.Close()
-
-r, err := postgres.CheckRowLevelSecurityFor(ctx, pool, "merchant_id")
-if err != nil {
-	log.Fatal(err)
-}
-for _, table := range r.Unprotected {
-	log.Printf("%s holds merchant_id or org_id and has no row-level security", table)
-}
-```
 
 <a id="RowLevelSecurityReport.On"></a>
 

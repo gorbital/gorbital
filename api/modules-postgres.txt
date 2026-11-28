@@ -7,7 +7,6 @@ pkg gorbital.dev/modules/postgres, const OrgSetting ideal-string
 pkg gorbital.dev/modules/postgres, const ScopeSetting = "gorbital.org_id"
 pkg gorbital.dev/modules/postgres, const ScopeSetting ideal-string
 pkg gorbital.dev/modules/postgres, func CheckRowLevelSecurity(context.Context, DBTX) (RowLevelSecurityReport, error)
-pkg gorbital.dev/modules/postgres, func CheckRowLevelSecurityFor(context.Context, DBTX, ...string) (RowLevelSecurityReport, error)
 pkg gorbital.dev/modules/postgres, func CheckViolation(error) (string, bool)
 pkg gorbital.dev/modules/postgres, func ForeignKeyViolation(error) (string, bool)
 pkg gorbital.dev/modules/postgres, func HealthCheck(*pgxpool.Pool) health.Check

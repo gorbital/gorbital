@@ -213,7 +213,6 @@ pkg gorbital.dev/gorbital, type Retention struct, Setting *settings.Setting[time
 pkg gorbital.dev/gorbital, type RouteOption = route.Option
 pkg gorbital.dev/gorbital, type Router struct
 pkg gorbital.dev/gorbital, type Scope struct
-pkg gorbital.dev/gorbital, type Scope struct, Column string
 pkg gorbital.dev/gorbital, type Scope struct, Name string
 pkg gorbital.dev/gorbital, type Scope struct, NotFoundCode string
 pkg gorbital.dev/gorbital, type Scope struct, PathParam string

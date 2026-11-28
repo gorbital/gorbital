@@ -76,8 +76,6 @@ func runAddRLS(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	case lock.APIVersion != LockAPIVersion:
 		return errors.New("gorbital.lock was written by an early development build of orb; run orb upgrade --from <commit that created the app> first")
-	case lock.Inputs.Scope == recipes.ScopeCustom:
-		return errors.New(customScopeRLS)
 	case lock.Inputs.Preset != "full" || lock.Inputs.Tenancy != recipes.TenancyMulti:
 		return errors.New("row-level security separates organisations' data, and this app is single-tenant; add organisations first with orb add orgs")
 	case lock.Inputs.RLS:
@@ -174,11 +172,6 @@ job, uses postgres.WithoutRowLevelSecurity with a reason; migrations already do.
 `, migrateCommand(app.dir))
 	return nil
 }
-
-// customScopeRLS refuses orb add rls in an app with --scope custom.
-const customScopeRLS = "orb add rls doesn't generate row-level security policies for a custom scope: its tenants and members live in tables the app designed, " +
-	"so orb can't tell which tables hold tenants' rows or which the authorizer must read before the scope is set. " +
-	"Write the policies in a migration of your own (docs/guides/row-level-security.md); Scope().Session already sets the scope on the app's connections"
 
 // checkPolicyColumn refuses a db/row_level_security.sql that picks its
 // tables by org_id alone in an app whose tenant column is another one, such

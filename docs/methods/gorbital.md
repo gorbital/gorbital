@@ -3038,7 +3038,6 @@ GET /v1/catalog/{id} id=books-get-v1-catalog-by-id summary="Get v1 catalog by ID
 <a id="Scope.NotFoundCode"></a>
 <a id="Scope.ValidID"></a>
 <a id="Scope.Roles"></a>
-<a id="Scope.Column"></a>
 <a id="Scope.Session"></a>
 
 ### type Scope
@@ -3080,13 +3079,6 @@ type Scope struct {
 	// descriptions of organisation apps. Set the scope with [WithScope]
 	// when the roles are the app's own.
 	Roles []ScopeRole
-
-	// Column is the column the app's own tenant tables hold the scope ID
-	// in, such as "merchant_id". The row-level security checks at start-up
-	// and in migrate --status count a table with it NOT NULL, as well as one
-	// with org_id, as a table the policies should cover, and warn when it
-	// has none. Empty counts org_id only, the column of organisation apps.
-	Column string
 
 	// Session carries the scope into the request's database connections,
 	// for row-level security (postgres.WithScope, ADR-0061). Nil leaves

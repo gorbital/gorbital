@@ -281,11 +281,6 @@ type migrationStatus struct {
 	// protecting organisations' rows, as a v0.1 app's status reports them
 	// (ADR-0061); orb doctor shows each.
 	RowLevelSecurity []string `json:"row_level_security,omitempty"`
-	// UnprotectedTables lists the tables holding the scope's column, or
-	// org_id, that have no row-level security, leaving out those without it
-	// by design, whether or not any table has it on. orb doctor warns about
-	// them in an app whose gorbital.yaml turned row-level security on.
-	UnprotectedTables []string `json:"unprotected_tables,omitempty"`
 }
 
 // readMigrationStatus reads the database's migration state and changes
@@ -312,11 +307,11 @@ func readMigrationStatus(ctx context.Context, cfg Config, cfgErr error, o option
 	if err != nil {
 		return migrationStatus{DatabaseError: "read the migration state: " + err.Error()}
 	}
-	warnings, unprotected, err := rowLevelSecurity(ctx, pool, o.scope)
+	warnings, err := rowLevelSecurityWarnings(ctx, pool)
 	if err != nil {
 		return migrationStatus{DatabaseError: "read row-level security: " + err.Error()}
 	}
-	return migrationStatus{Current: state.Current, Latest: state.Latest, Pending: state.Pending, RowLevelSecurity: warnings, UnprotectedTables: unprotected}
+	return migrationStatus{Current: state.Current, Latest: state.Latest, Pending: state.Pending, RowLevelSecurity: warnings}
 }
 
 // memFS is a read-only in-memory file system of files in its root, the

@@ -58,24 +58,3 @@ func ExampleWithScope() {
 	// mch_1, and policies written against it see only that merchant.
 	log.Println(postgres.ScopeSetting, ctx != nil)
 }
-
-// CheckRowLevelSecurityFor reports tables an app's policies should cover
-// and don't. An app whose scope keeps its ID in merchant_id names that
-// column, so a merchant table without row-level security is reported as
-// an org_id one is.
-func ExampleCheckRowLevelSecurityFor() {
-	ctx := context.Background()
-	pool, err := postgres.Open(ctx, config.NewSecret("postgres://localhost:5432/acme"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer pool.Close()
-
-	r, err := postgres.CheckRowLevelSecurityFor(ctx, pool, "merchant_id")
-	if err != nil {
-		log.Fatal(err)
-	}
-	for _, table := range r.Unprotected {
-		log.Printf("%s holds merchant_id or org_id and has no row-level security", table)
-	}
-}

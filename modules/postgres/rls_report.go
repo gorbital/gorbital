@@ -22,9 +22,8 @@ type RowLevelSecurityReport struct {
 	// NotForced lists tables with row-level security enabled but not
 	// forced: a role that owns one isn't limited by its policies.
 	NotForced []string
-	// Unprotected lists tables with a NOT NULL org_id column, or one of the
-	// columns given to [CheckRowLevelSecurityFor], and row-level security
-	// off.
+	// Unprotected lists tables with a NOT NULL org_id column and row-level
+	// security off.
 	Unprotected []string
 }
 
@@ -37,35 +36,24 @@ const selectRoleBypassSQL = `
 	SELECT current_user::text, rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`
 
 // selectRowLevelSecuritySQL lists the current schema's tables that have
-// row-level security on or a NOT NULL column named one of $1.
+// row-level security on or a NOT NULL org_id column.
 const selectRowLevelSecuritySQL = `
 	SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity
 	FROM pg_class c
 	WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
 	  AND (c.relrowsecurity OR EXISTS (
 		SELECT 1 FROM pg_attribute a
-		WHERE a.attrelid = c.oid AND a.attname = ANY($1::text[]) AND a.attnotnull AND NOT a.attisdropped))
+		WHERE a.attrelid = c.oid AND a.attname = 'org_id' AND a.attnotnull AND NOT a.attisdropped))
 	ORDER BY c.relname`
 
 // CheckRowLevelSecurity reports row-level security in the current schema as
-// the role db connects with, counting tables with a NOT NULL org_id column
-// as the tenant tables policies should cover. It changes nothing.
+// the role db connects with. It changes nothing.
 func CheckRowLevelSecurity(ctx context.Context, db DBTX) (RowLevelSecurityReport, error) {
-	return CheckRowLevelSecurityFor(ctx, db)
-}
-
-// CheckRowLevelSecurityFor reports row-level security like
-// [CheckRowLevelSecurity], and also counts a table with a NOT NULL column
-// named one of columns as a tenant table, so Unprotected lists it when its
-// row-level security is off. An app whose scope keeps its ID in its own
-// column, such as merchant_id, passes that column; org_id always counts.
-func CheckRowLevelSecurityFor(ctx context.Context, db DBTX, columns ...string) (RowLevelSecurityReport, error) {
-	tenant := append([]string{"org_id"}, columns...)
 	var r RowLevelSecurityReport
 	if err := db.QueryRow(ctx, selectRoleBypassSQL).Scan(&r.Role, &r.Bypasses); err != nil {
 		return RowLevelSecurityReport{}, fmt.Errorf("postgres: read the role: %w", err)
 	}
-	rows, err := db.Query(ctx, selectRowLevelSecuritySQL, tenant)
+	rows, err := db.Query(ctx, selectRowLevelSecuritySQL)
 	if err != nil {
 		return RowLevelSecurityReport{}, fmt.Errorf("postgres: read row-level security: %w", err)
 	}
