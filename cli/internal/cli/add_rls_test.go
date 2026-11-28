@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -103,6 +104,30 @@ func TestAddRLSRefuses(t *testing.T) {
 			t.Errorf("stderr = %q", errOut)
 		}
 	})
+	// A custom scope's membership tables are the app's own, and it ships
+	// no db/row_level_security.sql to cover them.
+	t.Run("custom scope", func(t *testing.T) {
+		newGitApp(t, "--auth", "basic", "--scope", "custom")
+		_, _, errOut := addRLS(t, 1)
+		for _, want := range []string{"doesn't generate row-level security policies for a custom scope", "tables the app designed", "a migration of your own"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr = %q, want it to say %q", errOut, want)
+			}
+		}
+		if strings.Contains(errOut, "single-tenant") {
+			t.Errorf("stderr = %q calls a custom-scope app single-tenant", errOut)
+		}
+		if m, _ := filepath.Glob("db/migrations/*_row_level_security.sql"); len(m) != 0 {
+			t.Errorf("wrote %v in a custom-scope app", m)
+		}
+		app, err := findApp()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := planAddRLS(context.Background(), app); err == nil || !strings.Contains(err.Error(), "custom scope") {
+			t.Errorf("planAddRLS() error = %v, want the custom-scope refusal", err)
+		}
+	})
 	t.Run("older release", func(t *testing.T) {
 		newV01GitApp(t, recipes.TenancyMulti)
 		l, _ := readLock(".")
@@ -149,5 +174,37 @@ func TestDoctorReportsRowLevelSecurity(t *testing.T) {
 	res := doctorRun(t, 0)
 	if c := check(res, "row-level security"); c.Status != doctorWarn || !strings.Contains(c.Detail, "BYPASSRLS") {
 		t.Errorf("row-level security check = %+v", c)
+	}
+}
+
+// TestAddRLSRefusesAPolicyWithoutTheTenantColumn: in an app whose named
+// scope keeps its tenant in merchant_id, a db/row_level_security.sql that
+// picks tables by org_id alone, as orb up to v0.3.5 wrote it, would leave
+// the app's own tables without row-level security, so orb add rls and the
+// Dev Portal's plan refuse it and write nothing.
+func TestAddRLSRefusesAPolicyWithoutTheTenantColumn(t *testing.T) {
+	newGitApp(t, "--auth", "basic", "--scope", "merchant")
+	policy := readFile(t, recipes.RowLevelSecurityPath)
+	if !strings.Contains(policy, "'merchant_id'") {
+		t.Fatalf("orb new wrote a policy file that doesn't pick tables by merchant_id:\n%s", policy)
+	}
+	writeFile(t, recipes.RowLevelSecurityPath, strings.Replace(policy, "'merchant_id', 'org_id'", "'org_id'", 1))
+	commitAll(t, "The file orb v0.3.5 wrote")
+
+	_, _, errOut := addRLS(t, 1)
+	for _, want := range []string{"merchant_id", "orb upgrade", "upgrade-notes.md"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr = %q, want it to mention %s", errOut, want)
+		}
+	}
+	if m, _ := filepath.Glob("db/migrations/*_row_level_security.sql"); len(m) != 0 || git(t, "status", "--porcelain") != "" {
+		t.Errorf("wrote %v; status %q", m, git(t, "status", "--porcelain"))
+	}
+	app, err := findApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := planAddRLS(context.Background(), app); err == nil || !strings.Contains(err.Error(), "merchant_id") {
+		t.Errorf("planAddRLS() error = %v, want the refusal", err)
 	}
 }

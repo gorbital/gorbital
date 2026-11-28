@@ -82,7 +82,10 @@ type Store interface {
 // Both methods return nil to allow, domain.ErrUnauthenticated or
 // domain.Err⟦.Ident⟧NotFound to refuse — a ⟦.Human⟧ somebody may not see must
 // not exist for them — or gorbital.ErrNotImplemented while the rule is
-// unwritten, which the module answers with 501.
+// unwritten, which the module answers with 501. CanWrite may also return
+// domain.ErrInvalid⟦.Ident⟧ for a ⟦.Human⟧ the caller may see but not store:
+// "you may change it, but not into this". storeError passes all of them
+// through.
 type Policy interface {
 	// CanRead reports whether the actor in ctx may read ⟦.Var⟧.
 	CanRead(ctx context.Context, ⟦.Var⟧ domain.⟦.Ident⟧) error

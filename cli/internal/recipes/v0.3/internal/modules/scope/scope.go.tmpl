@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gorbital.dev/gorbital"
+	"gorbital.dev/modules/auth"
 	"gorbital.dev/modules/postgres"
 )
 
@@ -65,18 +66,27 @@ func ValidID(id string) bool { return id != "" }
 // may act in ⟦.Profile.Vocabulary.A⟧ ⟦.Profile.Vocabulary.Name⟧, and with which permissions.
 type Tenants struct {
 	db *pgxpool.Pool
+	// catalog is the scope's permission catalog: the permissions every
+	// module grants each of the roles (ScopeRoles), and which roles need a
+	// second factor (RequireMFA).
+	catalog *auth.Catalog
 }
 
-// New returns the app's ⟦.Profile.Vocabulary.Name⟧ authorizer. It takes the database
-// when the app starts, through Module.
+// New returns the app's ⟦.Profile.Vocabulary.Name⟧ authorizer. It takes the database and
+// the scope's permission catalog when the app starts, through Module.
 func New() *Tenants { return &Tenants{} }
 
 // Module registers this module with the app. It adds no routes of its
 // own — the ⟦.Profile.Vocabulary.Plural⟧ API is yours to write, here or in a module of
-// its own — and takes the database the authorizer queries.
+// its own — and takes the database the authorizer queries and the catalog
+// it turns a member's role into permissions with.
 func (t *Tenants) Module() gorbital.Module {
 	return gorbital.Module{
 		Name: ModuleName,
+		Platform: func(p *gorbital.Platform) error {
+			t.catalog = p.OrgPermissions
+			return nil
+		},
 		Routes: func(_ *gorbital.Router, d gorbital.Deps) {
 			// d is zero while the OpenAPI document is exported: no request
 			// runs, so no query does either.

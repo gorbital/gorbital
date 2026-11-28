@@ -27,7 +27,8 @@ Your table name is not in that list, because the framework never needs it. It li
 // internal/modules/merchants/authorizer.go — your file, your tables, your rules
 func (a *Authorizer) AuthorizeScope(ctx context.Context, merchantID, permission string) (context.Context, error) {
 	who, ok := actor.From(ctx)
-	if !ok {
+	if !ok || who.Kind != actor.KindUser {
+		// Members are signed-in users: not jobs, not the system.
 		return ctx, actor.ErrUnauthenticated
 	}
 
@@ -47,11 +48,14 @@ func (a *Authorizer) AuthorizeScope(ctx context.Context, merchantID, permission 
 		return ctx, err
 	}
 
-	if !a.catalog.RoleHas(role, permission) {
-		return ctx, actor.ErrForbidden
-	}
-	who.OrgID, who.Permissions = merchantID, a.catalog.Permissions(role)
-	return actor.With(ctx, who), nil
+	// The role's permissions come from the scope's catalog (a module's
+	// Platform hook keeps p.OrgPermissions), which holds back those of roles
+	// that need a second factor; an API key keeps only its scopes of them.
+	p, _ := auth.PrincipalFrom(ctx)
+	who.OrgID = merchantID
+	who.Permissions, who.StepUp = p.Restrict(a.catalog.PermissionsFor([]string{role}, p.MFAVerified))
+	ctx = actor.With(ctx, who)
+	return ctx, actor.Require(ctx, permission) // ErrStepUpRequired or ErrForbidden
 }
 ```
 
@@ -67,6 +71,8 @@ func (a *Authorizer) AuthorizeScope(ctx context.Context, merchantID, permission 
 | anything else | 500, and the error is logged |
 
 If your authorizer returns `nil` with a context that is **not** acting in the requested scope, the guard fails the request with 500 rather than letting it through. Silent non-enforcement is not a possible outcome.
+
+The guard can't check the permissions you hand back, so three duties are yours: let in only the actor kinds that can be members, limit an API key to its scopes with `auth.Principal.Restrict` (skip it, and a read-only key acts with its owner's whole role), and answer `actor.ErrStepUpRequired` for a permission that needs a second factor, which `PermissionsFor` and `actor.Require` do between them. `modules/orgs.Authorize` is the same rule for organisations. An app created with `orb new --scope custom` has a stub whose `authorizer_test.go` checks each of them, and stays red until all are done.
 
 ## Why unknown and malformed look the same
 
@@ -105,7 +111,7 @@ scope:
 
 `orb gen resource Order --scope tenant` then reads that and generates `merchant_id` columns and `/v1/merchants/{merchantId}/orders` without being told twice.
 
-The other choices are `--scope none` (no tenants), `--scope single` (data owned by users) and `--scope custom` (the tables and an authorizer stub, and you write the membership rules from the first commit).
+The other choices are `--scope none` (no tenants), `--scope single` (data owned by users) and `--scope custom` (the tables and an authorizer stub, and you write the membership rules from the first commit; the stub's tests fail until the authorizer does every duty above).
 
 ## Using the organisations module under your own word
 

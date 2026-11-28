@@ -93,7 +93,8 @@ const (
 	MethodSocial Method = "social"
 	// MethodAPIKeys is the API keys of a signed-in account and the
 	// platform's service accounts, with their ops.service_accounts
-	// permissions.
+	// permissions. Without it no API key authenticates a request, not
+	// even one created while the method was served.
 	MethodAPIKeys Method = "api_keys"
 )
 
@@ -112,6 +113,13 @@ var allMethods = []Method{MethodPassword, MethodOperators, MethodTOTP, MethodPas
 // and no role can be granted them. Its migrations are applied all the
 // same: the tables exist and stay empty, so adding the method later is
 // this one line and a restart (ADR-0089).
+//
+// Leaving out a method an app served before changes what its data opens.
+// Without [MethodAPIKeys] no API key authenticates a request, so the keys
+// created before stop working, and revoking them needs the method on
+// again or the database. Without [MethodTOTP] an account that enrolled an
+// authenticator app gets the second-factor challenge when it signs in and
+// can't answer it, until an operator runs the reset-mfa command.
 //
 // [MethodPassword] is required: this package is the password
 // implementation, and an app that doesn't want passwords wants another

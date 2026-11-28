@@ -8,6 +8,146 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 **Your app needs no code changes.** What changes is in River's logs, which `modules/jobs` sends to the logger `jobs.WithLogger` gives it: an attribute holding a slice, map, struct or other value that would print an email address, under slog's text or JSON handler, is now logged as a string with the address replaced by `[email]`, instead of in its structured form. A value that would print no address keeps its form, so most lines are unchanged, with two exceptions: errors and Stringers are logged as their redacted text, as before, and a value that can't be checked within bounds (more than 65,536 parts, counting a shared part each time it is reached; more than 64 levels; or a map, slice or pointer that contains itself) is logged as a redacted string of whichever of its text and JSON forms could be made. Two placeholders can also appear: `!REDACTED: value could not be rendered`, for a value whose `Error`, `String`, `MarshalText` or `MarshalJSON` method panics or that neither form can render within those bounds (such as a map or slice that contains itself, unless only through unexported struct fields, which the JSON form skips), and `!REDACTED: group nested too deep`, for groups nested more than 16 deep. An address in an attribute key or group name is redacted too. There is nothing to do unless something parses those fields of River's log lines as JSON objects or arrays; if it does, let it accept a string there too.
 
+**A security fix for apps that leave `MethodAPIKeys` out of `authhttp.Methods`**, which `orb new --auth basic` does. Such an app's auth middleware still authenticated API keys, so keys created on its database while the method was served, by this app or another, kept working on every route their scopes allowed, and the routes to revoke them were 404 ([changelog](../../CHANGELOG.md)). After the fix the app refuses every API key, as it refuses an unknown token: a request carrying one has no actor, and routes that need one answer 401. Nothing in the API, the OpenAPI document or the database changes.
+
+| Your app | What to do |
+|---|---|
+| Serves `MethodAPIKeys`: no `Methods` call, or one that names it (`orb new --auth full`) | Nothing. Its keys work as before |
+| Imports `gorbital.dev/gorbital/authhttp` from the library, with a `Methods` call that leaves `MethodAPIKeys` out | `go get gorbital.dev/gorbital@<release>` with the release that carries the fix, then `go mod tidy` |
+| Has its own copy of sign-in in `internal/modules/auth`, as `orb new` writes it since v0.2.1, whose `options.go` declares `Methods` | Make the change by hand. **`orb upgrade` doesn't bring it**: `gorbital.lock` records the module as ejected, the app's own code, and upgrades never change ejected modules; once `go.mod` requires a library release with the fix, `orb doctor` warns that the library's `authhttp` changed since the copy. In `internal/modules/auth/authhttp.go`, replace the last line of `Middleware` with the block below |
+| Has its own copy whose `options.go` declares no `Methods`, or is on the v0.1 layout | Nothing: those apps serve every method |
+
+```go
+	opts := []authlib.MiddlewareOption{authlib.WithCookieName(authlib.DefaultCookieName), authlib.WithLogger(logger)}
+	if a.opts.has(MethodAPIKeys) {
+		opts = append(opts, authlib.WithAPIKeys(svc))
+	}
+	return authlib.Middleware(svc, opts...)
+```
+
+After the change, keys created before stay in `auth_api_keys`, unusable. Revoke them in the database, which records no audit event: `UPDATE auth_api_keys SET revoked_at = now(), revoked_reason = 'revoked_by_admin' WHERE revoked_at IS NULL;` This revokes every key in the table, including those of another app on the same database that still serves the method; narrow the `WHERE` clause if one does. Serving `MethodAPIKeys` again to revoke them through the API works too, but every unexpired key works again for as long as the method is served. Before you leave `MethodTOTP` out of an app that has served it, read [configuring sign-in](configuring-sign-in.md#options-that-were-planned-and-dropped): accounts that enrolled an authenticator app can't sign in without it.
+
+**Modules generated with `orb gen module --scope public` or `--scope custom` need a change by hand.** `orb upgrade` never rewrites a module's code, so the generator's fixes reach new modules only ([changelog](../../CHANGELOG.md)).
+
+**`--scope public`: take the write permission away from the `user` role.** The generator gave it to `user`, which every signed-in account holds without a grant; a public record has no owner, so with open registration anyone who signs up could change or delete every record. In `internal/modules/<module>/module.go`, the line
+
+```go
+{Name: usecase.PermWrite, Description: "Create, change and delete catalogues", Roles: []string{"user"}},
+```
+
+becomes, with your module's description,
+
+```go
+{Name: usecase.PermWrite, Description: "Create, change and delete catalogues", Roles: nil},
+```
+
+or names the role that may publish instead of `nil`: a role of your own such as `editor`, which `gorbital.New` declares because a module names it. Then give that role to the accounts that publish, with `go run ./cmd/api grant-role <email> editor`: an account without it now gets 403 on create, update and delete. `platform_admin` works too, but sign-in requires a second factor for it, so a password-only session that holds it gets 403 `mfa_required`, and an API key never gets its permissions. An app without sign-in (`auth: none` in `gorbital.yaml`) has no roles to grant and answered every write with 401 already; `Roles: nil` keeps it that way until it adds an authenticator of its own. Reads don't change. To keep it that way, copy `Test<Plural>NeedAGrantToWrite` from a module `orb gen module --scope public` generates now: in an app with sign-in it signs up a real account and expects every write refused; in an app without sign-in, generate the module in that app to get the variant that checks the `user` role's permissions instead.
+
+**`--scope custom`: decide on the locked row, and on the record an update stores.** The generated delete read the record without a lock, asked `Policy.CanWrite`, and deleted it outside a transaction, so a policy that depends on the record's state could be raced; and update asked `CanWrite` about the record as it was but not as it would be, so a writer could move a record to where they couldn't have created it. In `internal/modules/<module>/usecase/delete_<name>.go`, `Delete<Name>` becomes
+
+```go
+func (s *Service) DeleteTicket(ctx context.Context, id string) error {
+	err := s.store.InTx(ctx, func(tx Store) error {
+		ticket, err := tx.SelectTicket(ctx, id, true)
+		if err != nil {
+			return err
+		}
+		if err := s.policy.CanWrite(ctx, ticket); err != nil {
+			return err
+		}
+		return tx.DeleteTicket(ctx, id)
+	})
+	if err != nil {
+		return storeError("delete", err)
+	}
+	s.audit(ctx, ActionDeleted, id, nil)
+	return nil
+}
+```
+
+and in `usecase/update_<name>.go`, inside the `InTx` function, ask about the updated record just before storing it:
+
+```go
+		if err := s.policy.CanWrite(ctx, next); err != nil {
+			return err
+		}
+		changed = fields
+		updated, err = tx.UpdateTicket(ctx, next)
+```
+
+`policy.go` doesn't change, but read your `CanWrite` again: it is now also asked about the record an update would store, so a rule that refuses a state refuses moving a record into it. Return `domain.ErrInvalid<Name>` for that refusal to answer 422 `validation_failed`.
+
+`storeError` in `usecase/service.go` didn't pass `domain.ErrUnauthenticated` through, although `policy.go` names it as a refusal, so a policy returning it answered 401 on create and 500 on get, update and delete. Add it to the list:
+
+```go
+		gorbital.ErrNotImplemented, domain.ErrUnauthenticated,
+```
+
+### Row-level security in an app with a named scope
+
+**Apps created with `orb new --scope <name>` whose tenant isn't `organisation`, such as `--scope merchant`, and that ran `orb add rls`, have no row-level security on their own tables.** The migration `orb add rls` wrote turns it on only for tables with a `NOT NULL org_id`, and those apps keep the tenant in the scope's column (`merchant_id`, the `column` of `gorbital.yaml`'s `scope` block): the `projects` table `orb new` generated, and every table `orb gen module` generated before `orb add rls`, have none, while `gorbital.yaml` and `gorbital.lock` say `rls: true`. Tables generated after `orb add rls` carry their own policy and are fine. Apps with `--scope organisation`, `--tenancy multi` or the v0.1 layout are not affected.
+
+Fix it with a new migration; the one that ran stays as it is.
+
+1. In `db/row_level_security.sql`, replace the `DO` block between `-- +goose StatementBegin` and `-- +goose StatementEnd` with this one, writing your scope's column where it says `merchant_id`. A table with both columns needs both to match. `orb upgrade` makes this change for you when you haven't edited the file.
+
+   ```sql
+   DO $$
+   DECLARE
+       t regclass;
+       tenant text;
+   BEGIN
+       FOR t, tenant IN
+           SELECT c.oid::regclass,
+                  string_agg(format('%I = current_setting(''gorbital.org_id'', true)', a.attname), ' AND ' ORDER BY a.attname)
+           FROM pg_class c
+           JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname IN ('merchant_id', 'org_id') AND a.attnotnull AND NOT a.attisdropped
+           WHERE c.relnamespace = current_schema()::regnamespace
+             AND c.relkind IN ('r', 'p')
+             AND c.relname NOT IN ('org_members', 'org_invitations')
+           GROUP BY c.oid, c.relname
+           ORDER BY c.relname
+       LOOP
+           EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', t);
+           EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', t);
+           EXECUTE format('DROP POLICY IF EXISTS org_isolation ON %s', t);
+           EXECUTE format($policy$
+               CREATE POLICY org_isolation ON %s
+                   USING ((%s) OR current_setting('gorbital.rls_bypass', true) = 'on')
+                   WITH CHECK ((%s) OR current_setting('gorbital.rls_bypass', true) = 'on')
+           $policy$, t, tenant, tenant);
+       END LOOP;
+   END
+   $$;
+   ```
+
+2. Copy the file into a new migration and apply it. It is safe to run on a database that has the policies already: it drops each `org_isolation` policy and creates it again from the file, so a policy of that name you changed by hand is replaced too. Give your own policies other names.
+
+   ```bash
+   cp db/row_level_security.sql "db/migrations/$(date -u +%Y%m%d%H%M%S)_row_level_security_scope.sql"
+   go run ./cmd/api migrate
+   ```
+
+3. Check that every tenant table is listed, as the app's database role or any other:
+
+   ```sql
+   SELECT relname FROM pg_class
+   WHERE relrowsecurity AND relforcerowsecurity AND relnamespace = current_schema()::regnamespace
+   ORDER BY relname;
+   ```
+
+Until the app has run the new migration, a query that forgets its tenant filter reaches every tenant's rows; the generated repositories filter by the tenant in every query, so the code `orb gen module` wrote is not affected. An app that hasn't run `orb add rls` yet runs `orb upgrade` first, as `orb add rls` already asks, and gets the corrected file. If you edited `db/row_level_security.sql` and the upgrade's merge left the old `DO` block, `orb add rls` refuses the file and points here.
+
+### The authorizer of an app with a custom scope
+
+**Check `internal/modules/scope/authorizer.go` in apps created with `orb new --scope custom`.** It is the app's only membership check, and the comment in the stub `orb new` wrote listed only some of what `gorbital.ScopeAuthorizer` requires, so an authorizer written from it can be too generous. Make sure it does the three duties the stub left out, as `modules/orgs.Authorize` does:
+
+- **Only actors that can be members get in.** A signed-in user (`actor.KindUser`) is; an anonymous actor, the system and a service actor, such as a job's, are not, even with a member's ID, and get `actor.ErrUnauthenticated`.
+- **An API key gets no more than its scopes.** Turn the role into permissions and pass them through the principal's `Restrict`: `p, _ := auth.PrincipalFrom(ctx)`, then `a.Permissions, a.StepUp = p.Restrict(granted, stepUp)`. Without it, a read-only key acts with everything its owner's role grants.
+- **A permission that needs a second factor answers `actor.ErrStepUpRequired`.** Take the role's permissions from the scope's catalog with `catalog.PermissionsFor([]string{role}, p.MFAVerified)`, and finish with `ctx = actor.With(ctx, a)` and `return ctx, actor.Require(ctx, permission)`, which answers `actor.ErrStepUpRequired` or `actor.ErrForbidden`.
+
+The catalog is `Platform.OrgPermissions`: keep it from a `Platform` hook in the module's `Module()`. The stub's comment also named `actor.WithScope`, which doesn't exist; `actor.With` with the actor's `OrgID` set is what it meant. New `--scope custom` apps get the corrected comment, the catalog in `scope.go`, and tests in `authorizer_test.go` that fail until the authorizer does each duty; copy `TestAuthorizerChecksMembership`, `TestAuthorizerRestrictsAPIKeys` and `TestAuthorizerRequiresTheSecondFactor` from one into your app to check yours.
+
 ## Upgrading to v0.3.5
 
 **A security release: upgrade every app.** Nothing in the API or the database changes, and the HTTP contract changes in one text: when the store doesn't answer, `GET /ops/storage`'s `error` field is a fixed description instead of the driver's error, which is now in the app's log. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).

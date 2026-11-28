@@ -3,9 +3,15 @@ package scope
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
+	"gorbital.dev/actor"
 	"gorbital.dev/gorbital"
+	"gorbital.dev/gorbital/gorbitaltest"
+	"gorbital.dev/modules/auth"
+
+	"⟦.Module⟧/db/migrations"
 )
 
 // TestAuthorizerIsImplemented fails until AuthorizeScope decides who may
@@ -14,13 +20,154 @@ import (
 // cannot know the rule and an app that lets everybody into every
 // ⟦.Profile.Vocabulary.Name⟧ must not look finished.
 //
-// Write it, and this test goes green on its own. Then add the tests this
-// one cannot write: a member whose role grants the permission, a member
-// whose role doesn't, and somebody who isn't a member at all.
+// Write it, and this test and the ones below go green on their own. They
+// check the duties guard.Scope relies on whatever the rule is: membership,
+// the actors that can be members, API key scopes and the second factor.
+// Then add the tests only you can write, for your own roles.
 func TestAuthorizerIsImplemented(t *testing.T) {
 	_, err := New().AuthorizeScope(context.Background(), "t_example", "projects.project.read")
 	if errors.Is(err, gorbital.ErrNotImplemented) {
-		t.Error("AuthorizeScope isn't written yet: decide who may act in ⟦.Profile.Vocabulary.A⟧ ⟦.Profile.Vocabulary.Name⟧ in internal/modules/scope/authorizer.go, and delete the gorbital.ErrNotImplemented it returns")
+		t.Fatal("AuthorizeScope isn't written yet: decide who may act in ⟦.Profile.Vocabulary.A⟧ ⟦.Profile.Vocabulary.Name⟧ in internal/modules/scope/authorizer.go, and delete the gorbital.ErrNotImplemented it returns")
+	}
+	if !errors.Is(err, actor.ErrUnauthenticated) {
+		t.Errorf("AuthorizeScope without an actor = %v, want actor.ErrUnauthenticated", err)
+	}
+}
+
+// The permissions the tests' own module declares: read is granted to every
+// role, write to the first, most privileged one only.
+const (
+	permRead  = "scopecheck.record.read"
+	permWrite = "scopecheck.record.write"
+)
+
+// newAuthorizer returns the app's authorizer in an app on a new database
+// (gorbitaltest) with this app's migrations, where usr_ada holds the first
+// role of Scope() in t_ada, usr_bob the last one in t_bob, and usr_ada the
+// first in t_gone, which is deleted. The roles' permissions come from a
+// module of the test's own, through the scope's catalog; mfaRoles are
+// roles whose permissions need a session verified with a second factor.
+//
+// The rows go into the tables db/migrations/⟦.Profile.ScopeMigration⟧ creates:
+// change them here when you change those.
+func newAuthorizer(t *testing.T, mfaRoles ...string) (*Tenants, []string) {
+	t.Helper()
+	tenants := New()
+	if _, err := tenants.AuthorizeScope(context.Background(), "t_example", permRead); errors.Is(err, gorbital.ErrNotImplemented) {
+		t.Fatal("AuthorizeScope isn't written yet: see TestAuthorizerIsImplemented")
+	}
+	var roles []string
+	for _, r := range Scope().Roles {
+		roles = append(roles, r.Name)
+	}
+	if len(roles) == 0 {
+		t.Fatal("Scope() has no roles")
+	}
+	check := gorbital.Module{
+		Name: "scopecheck",
+		Permissions: []gorbital.Permission{
+			{Name: permRead, Description: "Read the ⟦.Profile.Vocabulary.Name⟧'s records", ScopeRoles: roles},
+			{Name: permWrite, Description: "Change the ⟦.Profile.Vocabulary.Name⟧'s records", ScopeRoles: roles[:1]},
+		},
+		Platform: func(p *gorbital.Platform) error {
+			p.OrgPermissions.RequireMFA(mfaRoles...)
+			return nil
+		},
+	}
+	app := gorbitaltest.New(t,
+		gorbital.WithScope(Scope(), tenants),
+		gorbital.WithModules(tenants.Module(), check),
+		gorbital.WithMigrations(migrations.FS),
+	)
+	ctx, db := context.Background(), app.App().Deps().DB
+	if _, err := db.Exec(ctx, `INSERT INTO ⟦.Profile.ScopeTable⟧ (id, name, deleted_at) VALUES ('t_ada', 'Ada', NULL), ('t_bob', 'Bob', NULL), ('t_gone', 'Gone', now())`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range [][3]string{{"t_ada", "usr_ada", roles[0]}, {"t_bob", "usr_bob", roles[len(roles)-1]}, {"t_gone", "usr_ada", roles[0]}} {
+		if _, err := db.Exec(ctx, `INSERT INTO ⟦.Profile.ScopeMembersTable⟧ (⟦.Profile.Vocabulary.Column⟧, user_id, role) VALUES ($1, $2, $3)`, m[0], m[1], m[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tenants, roles
+}
+
+// session is a request of user signed in with a session; mfa reports
+// whether it verified a second factor.
+func session(user string, mfa bool) context.Context {
+	p := gorbitaltest.User(user)
+	p.MFAVerified = mfa
+	return auth.WithPrincipal(context.Background(), p)
+}
+
+// TestAuthorizerChecksMembership: a member acts in their ⟦.Profile.Vocabulary.Name⟧ with
+// their role's permissions and no others; ⟦.Profile.Vocabulary.A⟧ ⟦.Profile.Vocabulary.Name⟧ they aren't a
+// member of, whether it exists, is deleted or never existed, is
+// gorbital.ErrScopeNotFound, so IDs can't be probed; and only a signed-in
+// user is a member: a service actor, the system or an anonymous actor, even
+// with a member's ID, is actor.ErrUnauthenticated.
+func TestAuthorizerChecksMembership(t *testing.T) {
+	tenants, roles := newAuthorizer(t)
+	ada := session("usr_ada", true)
+
+	ctx, err := tenants.AuthorizeScope(ada, "t_ada", permWrite)
+	if a, _ := actor.From(ctx); err != nil || a.ID != "usr_ada" || a.OrgID != "t_ada" || !a.Can(permRead) || !a.Can(permWrite) {
+		t.Errorf("usr_ada in her ⟦.Profile.Vocabulary.Name⟧ = %+v, %v; want her actor in t_ada with the permissions of %s", a, err, roles[0])
+	}
+	if len(roles) > 1 {
+		if _, err := tenants.AuthorizeScope(session("usr_bob", true), "t_bob", permWrite); !errors.Is(err, actor.ErrForbidden) {
+			t.Errorf("%s asking for a permission only %s holds = %v, want actor.ErrForbidden", roles[len(roles)-1], roles[0], err)
+		}
+	}
+	for name, scopeID := range map[string]string{"another user's": "t_bob", "a deleted": "t_gone", "an unknown": "t_nobody"} {
+		if _, err := tenants.AuthorizeScope(ada, scopeID, permRead); !errors.Is(err, gorbital.ErrScopeNotFound) {
+			t.Errorf("%s ⟦.Profile.Vocabulary.Name⟧ = %v, want gorbital.ErrScopeNotFound", name, err)
+		}
+	}
+	for _, kind := range []actor.Kind{actor.KindService, actor.KindSystem, actor.KindAnonymous} {
+		ctx := actor.With(context.Background(), actor.Actor{Kind: kind, ID: "usr_ada"})
+		if _, err := tenants.AuthorizeScope(ctx, "t_ada", permRead); !errors.Is(err, actor.ErrUnauthenticated) {
+			t.Errorf("an actor of kind %s with a member's ID = %v, want actor.ErrUnauthenticated", kind, err)
+		}
+	}
+}
+
+// TestAuthorizerRestrictsAPIKeys: a request with an API key gets no more of
+// the role's permissions than the key's scopes, as auth.Principal.Restrict
+// leaves them, so a read-only key can't write.
+func TestAuthorizerRestrictsAPIKeys(t *testing.T) {
+	tenants, _ := newAuthorizer(t)
+	key := auth.WithPrincipal(context.Background(), gorbitaltest.APIKey("usr_ada", permRead))
+
+	ctx, err := tenants.AuthorizeScope(key, "t_ada", permRead)
+	if a, _ := actor.From(ctx); err != nil || slices.Contains(a.Permissions, permWrite) {
+		t.Errorf("a read-only key of usr_ada = %+v, %v; want only the key's scopes", a, err)
+	}
+	if _, err := tenants.AuthorizeScope(key, "t_ada", permWrite); !errors.Is(err, actor.ErrForbidden) {
+		t.Errorf("a read-only key writing = %v, want actor.ErrForbidden", err)
+	}
+}
+
+// TestAuthorizerRequiresTheSecondFactor: when a role's permissions need a
+// session verified with a second factor (RequireMFA on the scope's
+// catalog), a session without one gets actor.ErrStepUpRequired, so the
+// client can ask for it, and an API key, which can't verify one, never gets
+// them.
+func TestAuthorizerRequiresTheSecondFactor(t *testing.T) {
+	roles := Scope().Roles
+	if len(roles) == 0 {
+		t.Fatal("Scope() has no roles")
+	}
+	tenants, _ := newAuthorizer(t, roles[0].Name)
+
+	if _, err := tenants.AuthorizeScope(session("usr_ada", false), "t_ada", permRead); !errors.Is(err, actor.ErrStepUpRequired) {
+		t.Errorf("usr_ada without a second factor = %v, want actor.ErrStepUpRequired", err)
+	}
+	if _, err := tenants.AuthorizeScope(session("usr_ada", true), "t_ada", permRead); err != nil {
+		t.Errorf("usr_ada with a second factor = %v, want nil", err)
+	}
+	key := auth.WithPrincipal(context.Background(), gorbitaltest.APIKey("usr_ada"))
+	if _, err := tenants.AuthorizeScope(key, "t_ada", permRead); !errors.Is(err, actor.ErrForbidden) {
+		t.Errorf("an API key of usr_ada = %v, want actor.ErrForbidden", err)
 	}
 }
 

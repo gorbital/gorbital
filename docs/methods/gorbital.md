@@ -3186,6 +3186,9 @@ var authorizer gorbital.ScopeAuthorizer = members{
 }
 ada := actor.With(context.Background(), actor.Actor{Kind: actor.KindUser, ID: "usr_ada"})
 bo := actor.With(context.Background(), actor.Actor{Kind: actor.KindUser, ID: "usr_bo"})
+adaKey := auth.WithPrincipal(context.Background(), auth.Principal{
+	UserID: "usr_ada", APIKeyID: "key_1", Scopes: []string{"orders.order.read"},
+})
 
 ctx, err := authorizer.AuthorizeScope(ada, "mch_1", "orders.order.refund")
 a, _ := actor.From(ctx)
@@ -3196,6 +3199,10 @@ fmt.Println(err)
 
 _, err = authorizer.AuthorizeScope(ada, "mch_2", "orders.order.read")
 fmt.Println(err)
+
+// Ada's read-only key can't refund, though her role can.
+_, err = authorizer.AuthorizeScope(adaKey, "mch_1", "orders.order.refund")
+fmt.Println(err)
 ```
 
 Output:
@@ -3204,6 +3211,7 @@ Output:
 mch_1 <nil>
 actor: permission denied
 gorbital: scope not found
+actor: permission denied
 ```
 
 <a id="ScopeRole"></a>

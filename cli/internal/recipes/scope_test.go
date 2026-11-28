@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"bytes"
+	"go/format"
 	"os"
 	"path/filepath"
 	"slices"
@@ -197,6 +198,113 @@ func TestCustomShipsARedTest(t *testing.T) {
 			t.Errorf("%s doesn't call %s", files[i].Path, call)
 		}
 	}
+
+	// A delete decides on the row it locked, in the transaction that
+	// deletes it, so a policy that depends on the record's state can't be
+	// raced between the answer and the delete.
+	del := moduleFile(t, files, d.Dir()+"/usecase/delete_"+d.Snake+".go")
+	for _, want := range []string{"s.store.InTx(ctx, func(tx Store) error {", "tx.Select" + d.Ident + "(ctx, id, true)", "tx.Delete" + d.Ident + "(ctx, id)"} {
+		if !strings.Contains(del, want) {
+			t.Errorf("the delete use case has no %s:\n%s", want, del)
+		}
+	}
+	if strings.Contains(del, "s.store.Delete") || strings.Contains(del, "s.store.Select") {
+		t.Errorf("the delete use case reads or deletes outside its transaction:\n%s", del)
+	}
+	// An update asks about the record as it is and as it will be, so a
+	// caller can't move a record to where they couldn't have created it.
+	update := moduleFile(t, files, d.Dir()+"/usecase/update_"+d.Snake+".go")
+	for _, want := range []string{"s.policy.CanWrite(ctx, current)", "s.policy.CanWrite(ctx, next)"} {
+		if !strings.Contains(update, want) {
+			t.Errorf("the update use case doesn't call %s:\n%s", want, update)
+		}
+	}
+	// Every error the policy may return reaches the caller as itself, not
+	// as a 500: storeError passes each one through.
+	service := moduleFile(t, files, d.Dir()+"/usecase/service.go")
+	_, known, _ := strings.Cut(service, "known := []error{")
+	known, _, _ = strings.Cut(known, "}")
+	for _, want := range []string{"gorbital.ErrNotImplemented", "domain.ErrUnauthenticated", "domain.ErrInvalid" + d.Ident, "domain.Err" + d.Ident + "NotFound"} {
+		if !strings.Contains(known, want) {
+			t.Errorf("storeError doesn't pass %s through, though policy.go may return it:\n%s", want, known)
+		}
+	}
+	if asked, stored := strings.Index(update, "s.policy.CanWrite(ctx, next)"), strings.Index(update, "tx.Update"+d.Ident+"(ctx, next)"); asked < 0 || stored < 0 || asked > stored {
+		t.Errorf("the update use case stores the record before asking the policy about it:\n%s", update)
+	}
+}
+
+// TestCustomScopeShipsRedAuthorizerTests checks what orb new --scope custom
+// promises about the app's only membership check: the authorizer stub
+// returns gorbital.ErrNotImplemented, its comment states every duty
+// gorbital.ScopeAuthorizer has under the functions that do them, and the
+// test beside it checks those duties, so an authorizer that skips one, such
+// as limiting an API key to its scopes, stays red. CI runs the app's tests
+// and expects internal/modules/scope, and only it, to fail.
+func TestCustomScopeShipsRedAuthorizerTests(t *testing.T) {
+	p, err := ParseProfile(AuthBasic, ScopeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := RenderTree(Templates(), TreeV03, p, Data{Name: "acme-api", Module: "example.com/acme-api", LibraryVersion: LibraryVersion, Profile: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizer := string(tree["internal/modules/scope/authorizer.go"])
+	if !strings.Contains(authorizer, "return ctx, gorbital.ErrNotImplemented") {
+		t.Errorf("the authorizer stub doesn't return gorbital.ErrNotImplemented:\n%s", authorizer)
+	}
+	for _, want := range []string{
+		"actor.From(ctx)", "auth.PrincipalFrom(ctx)", "actor.KindUser", "actor.ErrUnauthenticated",
+		"gorbital.ErrScopeNotFound", "t.catalog.PermissionsFor([]string{role}, p.MFAVerified)",
+		"p.Restrict(granted, stepUp)", "actor.With(ctx, a)", "actor.Require(ctx, permission)",
+		"actor.ErrStepUpRequired", "actor.ErrForbidden",
+	} {
+		if !strings.Contains(authorizer, want) {
+			t.Errorf("the authorizer's comment doesn't name %s", want)
+		}
+	}
+	if strings.Contains(authorizer, "actor.WithScope") {
+		t.Error("the authorizer's comment names actor.WithScope, which doesn't exist")
+	}
+	if scope := string(tree["internal/modules/scope/scope.go"]); !strings.Contains(scope, "t.catalog = p.OrgPermissions") {
+		t.Errorf("scope.go doesn't give the authorizer the scope's catalog:\n%s", scope)
+	}
+	test := string(tree["internal/modules/scope/authorizer_test.go"])
+	for _, want := range []string{
+		"func TestAuthorizerIsImplemented(", "func TestAuthorizerChecksMembership(",
+		"func TestAuthorizerRestrictsAPIKeys(", "func TestAuthorizerRequiresTheSecondFactor(",
+		"gorbital.ErrScopeNotFound", "actor.ErrStepUpRequired", "gorbitaltest.APIKey(",
+		"INSERT INTO " + p.ScopeMembersTable() + " (" + p.Vocabulary().Column + ", user_id, role)",
+	} {
+		if !strings.Contains(test, want) {
+			t.Errorf("authorizer_test.go has no %s", want)
+		}
+	}
+}
+
+// TestRowLevelSecurityFollowsTheScopeColumn: the policy file of an app with
+// a named scope picks its tables by the scope's column as well as org_id,
+// and an organisations app's is the file every v0.2 and v0.3 organisation
+// app has, which picks them by org_id.
+func TestRowLevelSecurityFollowsTheScopeColumn(t *testing.T) {
+	for scope, want := range map[string]string{
+		DefaultScopeName: "a.attname = 'org_id' AND a.attnotnull",
+		"merchant":       "a.attname IN ('merchant_id', 'org_id') AND a.attnotnull",
+		"clinic":         "a.attname IN ('clinic_id', 'org_id') AND a.attnotnull",
+	} {
+		p, err := ParseProfile(AuthBasic, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := RenderTree(Templates(), TreeV03, p, Data{Name: "acme-api", Module: "example.com/acme-api", LibraryVersion: LibraryVersion, Profile: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if policy := string(tree[RowLevelSecurityPath]); !strings.Contains(policy, want) {
+			t.Errorf("--scope %s: %s doesn't pick tables by %q:\n%s", scope, RowLevelSecurityPath, want, policy)
+		}
+	}
 }
 
 // TestPublicReadsAreOpenAndWritesAreNot checks the two halves of --scope
@@ -225,6 +333,74 @@ func TestPublicReadsAreOpenAndWritesAreNot(t *testing.T) {
 	for _, forbidden := range []string{"owner_id", "org_id", "created_by"} {
 		if strings.Contains(migration, forbidden) {
 			t.Errorf("a public record has no %s column:\n%s", forbidden, migration)
+		}
+	}
+
+	// No role holds the write permission until the app names one: a public
+	// record has no owner, so the user role, which every account holds
+	// without a grant, would let anyone who signs up change or delete
+	// every record (ADR-0091 §4).
+	module := moduleFile(t, files, d.Dir()+"/module.go")
+	_, write, _ := strings.Cut(module, "{Name: usecase.PermWrite,")
+	write, _, _ = strings.Cut(write, "\n")
+	if !strings.Contains(write, "Roles: nil}") {
+		t.Errorf("the write permission is held by a role by default; it must be held by none:\n%s", write)
+	}
+	// The generated test signs up a real account, whose permissions come
+	// from its roles, and expects every write refused.
+	test := moduleFile(t, files, d.Dir()+"/"+d.Package+"_test.go")
+	for _, want := range []string{"NeedAGrantToWrite", "app.SignUp(t,", "authhttp.New()", `gorbital.Grants("user",`} {
+		if !strings.Contains(test, want) {
+			t.Errorf("%s_test.go has no %s", d.Package, want)
+		}
+	}
+	if !strings.Contains(module, "grant-role <email> editor") {
+		t.Errorf("module.go doesn't say how to grant the permission:\n%s", module)
+	}
+}
+
+// TestPublicWithoutSignIn checks a public module in an app that serves no
+// sign-in (orb new --auth none): it has no accounts to sign up, no roles
+// to grant and no grant-role command, so neither the module's comment nor
+// its test may assume them. The test still refuses a caller holding what
+// the user role grants.
+func TestPublicWithoutSignIn(t *testing.T) {
+	fields, err := ParseModuleFields(scopeGoldenFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewModuleData("example.com/app", "Record", fields, ResourceOptions{Scope: ScopePublic, Migration: "20260101000000", NoSignIn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := RenderModule(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := moduleFile(t, files, d.Dir()+"/module.go")
+	test := moduleFile(t, files, d.Dir()+"/"+d.Package+"_test.go")
+	for name, src := range map[string]string{"module.go": module, d.Package + "_test.go": test} {
+		for _, forbidden := range []string{"grant-role", "authhttp", "SignUp", "platform_admin"} {
+			if strings.Contains(src, forbidden) {
+				t.Errorf("%s names %s in an app without sign-in", name, forbidden)
+			}
+		}
+	}
+	if !strings.Contains(module, "Roles: nil}") || !strings.Contains(module, "gorbital.WithAuth") {
+		t.Errorf("module.go doesn't hold the write permission back, or doesn't say the app decides who writes:\n%s", module)
+	}
+	for _, want := range []string{"NeedAGrantToWrite", `everyAccount := gorbital.Grants("user",`, `gorbitaltest.User("usr_bob", everyAccount...)`} {
+		if !strings.Contains(test, want) {
+			t.Errorf("%s_test.go has no %s", d.Package, want)
+		}
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f.Path, ".go") {
+			if _, err := format.Source(f.Content); err != nil {
+				t.Errorf("%s isn't valid Go: %v", f.Path, err)
+			} else if formatted, _ := format.Source(f.Content); !bytes.Equal(formatted, f.Content) {
+				t.Errorf("%s isn't gofmt-formatted", f.Path)
+			}
 		}
 	}
 }
