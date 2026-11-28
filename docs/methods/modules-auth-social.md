@@ -10,6 +10,8 @@ Package social signs people in with Google, Apple (ADR-0046) and GitHub (ADR-005
 
 The app keeps the state, nonce and PKCE verifier of a web sign-in on the server, and resolves the returned Identity to an account.
 
+A provider's signing keys are fetched on first use and cached. A token no cached key verifies, such as one signed with a key Google or Apple has just started using, fetches them again, but at most once every 30 seconds per provider, so forged tokens can't make the server call the provider for each one; in between, such a token is refused. A key set is read up to 1 MiB.
+
 Stability: stable (ADR-0015, ADR-0054).
 
 ## Contents
