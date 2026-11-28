@@ -33,11 +33,13 @@ func Module() gorbital.Module {
 		// Writing does: a public record is published by somebody, and
 		// changing or deleting one changes it for everybody, since no
 		// record has an owner. So no role holds the permission until you
-		// name one: never "user", which every signed-in account holds
-		// without a grant. Name the role that publishes, such as
-		// "platform_admin" or one of your own like "editor", in Roles, and
-		// give an account that role with
-		// go run ./cmd/api grant-role <email> <role>.
+		// name one.
+		// Name a role of your own that publishes, such as "editor", in
+		// Roles, and give an account that role with
+		// go run ./cmd/api grant-role <email> editor. Never "user", which
+		// every signed-in account holds without a grant. "platform_admin"
+		// works too, but it needs a second factor, and API keys never get
+		// its permissions.
 		Permissions: []gorbital.Permission{
 			{Name: usecase.PermWrite, Description: "Create, change and delete records", Roles: nil},
 		},

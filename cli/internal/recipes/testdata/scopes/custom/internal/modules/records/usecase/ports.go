@@ -58,7 +58,10 @@ type Store interface {
 // Both methods return nil to allow, domain.ErrUnauthenticated or
 // domain.ErrRecordNotFound to refuse — a record somebody may not see must
 // not exist for them — or gorbital.ErrNotImplemented while the rule is
-// unwritten, which the module answers with 501.
+// unwritten, which the module answers with 501. CanWrite may also return
+// domain.ErrInvalidRecord for a record the caller may see but not store:
+// "you may change it, but not into this". storeError passes all of them
+// through.
 type Policy interface {
 	// CanRead reports whether the actor in ctx may read record.
 	CanRead(ctx context.Context, record domain.Record) error

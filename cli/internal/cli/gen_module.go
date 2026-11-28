@@ -329,6 +329,7 @@ func planModule(app appInfo, in moduleInput, now time.Time) (genplan.Plan, recip
 	if scope == recipes.ScopeTenant {
 		opts.RLS = mainAppRowLevelSecurity(app.dir)
 	}
+	opts.NoSignIn = recipes.ProfileFromManifest(manifestSource(app.dir)).Auth == recipes.AuthNone
 	data, err := recipes.NewModuleData(app.module, in.name, fields, opts)
 	if err != nil {
 		return genplan.Plan{}, none, usageError(err.Error())
@@ -506,10 +507,20 @@ func moduleSummary(d recipes.ModuleData, plan genplan.Plan) string {
 	case recipes.ScopePublic:
 		fmt.Fprintf(&b, "  API:         %s, world-readable: reads are guard.Public()\n", d.RoutePath())
 		fmt.Fprintf(&b, "  Permissions: %s (writes only; reads need none), held by no role yet\n", d.PermWrite())
-		b.WriteString("  Writers:     none until the app grants it: name a role in Roles in\n")
-		fmt.Fprintf(&b, "               %s/module.go, such as platform_admin or\n", d.Dir())
-		b.WriteString("               one of your own like editor (never user, which every account\n")
-		b.WriteString("               holds), then go run ./cmd/api grant-role <email> <role>\n")
+		if d.NoSignIn {
+			// An app without sign-in has no accounts, roles or grant-role
+			// command: who may write is the app's own decision.
+			b.WriteString("  Writers:     none: the app serves no sign-in, so writes answer 401 until\n")
+			b.WriteString("               it decides who may write, with an authenticator of its own\n")
+			b.WriteString("               (gorbital.WithAuth) that gives the permission to its callers,\n")
+			fmt.Fprintf(&b, "               or a guard of its own on the writes in %s/delivery\n", d.Dir())
+			break
+		}
+		b.WriteString("  Writers:     none until the app grants it: name a role of your own, such as\n")
+		fmt.Fprintf(&b, "               editor, in Roles in %s/module.go, then\n", d.Dir())
+		b.WriteString("               go run ./cmd/api grant-role <email> editor (never user, which\n")
+		b.WriteString("               every account holds; platform_admin needs a second factor,\n")
+		b.WriteString("               and API keys never get its permissions)\n")
 	case recipes.ScopeCustom:
 		fmt.Fprintf(&b, "  API:         %s, with the module's own rule in policy.go\n", d.RoutePath())
 		fmt.Fprintf(&b, "  Permissions: %s, %s, and then CanRead, CanWrite and Filter\n", d.PermRead(), d.PermWrite())

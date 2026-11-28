@@ -19,6 +19,11 @@ import (
 // domain.Err⟦.Ident⟧NotFound to refuse — a ⟦.Human⟧ somebody may not see must
 // not exist for them, so they can't tell one apart from a missing one —
 // or domain.ErrUnauthenticated when the caller isn't signed in at all.
+// CanWrite may also return domain.ErrInvalid⟦.Ident⟧, answered 422
+// validation_failed, for a ⟦.Human⟧ the caller may see but not create or
+// change into this: an update is asked about the ⟦.Human⟧ it would store
+// as well as the one it found, so this is how "you may change it, but not
+// into this" reads. Any other error is answered 500.
 // While a method returns gorbital.ErrNotImplemented the module answers 501
 // not_implemented, policy_test.go fails, and orb doctor names this module.
 type Policy struct {

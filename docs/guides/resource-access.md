@@ -54,7 +54,7 @@ Reads are `guard.Public()` and serve callers who are not signed in. Writes are n
 // catalogue's owner would not publish.
 ```
 
-**No role holds the write permission until the app names one.** A public record has no owner, so update and delete act on any record by its ID, and a write changes the record for everybody. The `user` role is held by every signed-in account without a grant, and with open registration, the default, that is anyone who signs up: a write permission given to `user` would let them change or delete every record. So the generated `module.go` declares it with `Roles: nil`, and the summary `orb gen module` prints says so. Decide who publishes, name that role in `Roles` — `platform_admin`, or a role of your own, which `gorbital.New` declares when a module names it — and give accounts the role:
+**No role holds the write permission until the app names one.** A public record has no owner, so update and delete act on any record by its ID, and a write changes the record for everybody. The `user` role is held by every signed-in account without a grant, and with open registration, the default, that is anyone who signs up: a write permission given to `user` would let them change or delete every record. So the generated `module.go` declares it with `Roles: nil`, and the summary `orb gen module` prints says so. Decide who publishes, name that role in `Roles` — a role of your own, such as `editor`, which `gorbital.New` declares when a module names it — and give accounts the role:
 
 ```go
 {Name: usecase.PermWrite, Description: "Create, change and delete catalogues", Roles: []string{"editor"}},
@@ -64,7 +64,9 @@ Reads are `guard.Public()` and serve callers who are not signed in. Writes are n
 go run ./cmd/api grant-role ahmed@example.com editor
 ```
 
-`platform_admin` holds only what modules grant it, like any other role; nothing holds every permission implicitly, and in an app with sign-in the role requires a second factor.
+`platform_admin` works too, but it is the operators' role and it comes with two consequences: sign-in requires a second factor for it, so a password-only session that holds it gets 403 `mfa_required` on every write, and an API key never gets its permissions, so no script can publish with one. It holds only what modules grant it, like any other role; nothing holds every permission implicitly.
+
+**In an app without sign-in** (`orb new --auth none`) there are no accounts, no roles to grant and no `grant-role` command, and every route that isn't `guard.Public()` answers 401 to every caller, so the writes are closed until the app decides who may write: with an authenticator of its own (`gorbital.WithAuth`) whose callers hold the permission, or with a guard of its own on the write routes. `orb gen module` says so instead of naming `grant-role`, and the generated test checks that a caller holding what the `user` role grants is refused, since no account can sign up there.
 
 The generated test posts unauthenticated and expects 401, reads unauthenticated and expects 200, and signs up a real account, whose permissions come from its roles as in production, and expects 403 on create, update and delete with the record unchanged.
 
@@ -88,6 +90,8 @@ func (p Policy) CanRead(ctx context.Context, order domain.Order) error {
 | create | the new record |
 | update | the record as it is and as the update would leave it, both inside the transaction that locked the row, so nobody can move a record to where they couldn't have created it |
 | delete | the record as it is, inside the transaction that locked the row and deletes it, so it can't change between the answer and the delete |
+
+`CanRead` and `CanWrite` return `nil` to allow, `domain.Err<Name>NotFound` to refuse (a record somebody may not see doesn't exist for them), or `domain.ErrUnauthenticated` when nobody is signed in. For "you may change it, but not into this" — an update `CanWrite` refuses because of the record it would store — `CanWrite` returns `domain.ErrInvalid<Name>`, answered 422 `validation_failed`. Each reaches the caller as itself; any other error is a 500.
 
 **A custom module does not pass its own tests, and that is deliberate.** `policy_test.go` fails while any of the three still returns `gorbital.ErrNotImplemented`, the module answers 501 `not_implemented` to every request until they do not, and `orb doctor` names the module meanwhile. A module that serves every row to everyone must not look finished.
 

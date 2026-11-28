@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"gorbital.dev/gorbital"
+⟦- if not .NoSignIn⟧
 	"gorbital.dev/gorbital/authhttp"
+⟦- end⟧
 	"gorbital.dev/gorbital/gorbitaltest"
 
 	"⟦.Module⟧/db/migrations"
@@ -138,6 +140,28 @@ func Test⟦.Plural⟧AreWorldReadableAndGuardedForWrites(t *testing.T) {
 	writer.Post(collection, map[string]any{⟦.BodyFields "By a scoped key"⟧}).AssertStatus(t, http.StatusCreated)
 }
 
+⟦if .NoSignIn -⟧
+// Test⟦.Plural⟧NeedAGrantToWrite checks who holds ⟦.PermWrite⟧: nobody, until
+// the app decides who may write. No ⟦.Human⟧ has an owner, so a write
+// changes it for everybody. This app serves no sign-in (orb new --auth
+// none), so no account can sign up here: the caller below holds what the
+// user role grants, which every account would hold if the app added
+// sign-in, and must not be able to publish, change or delete ⟦.A⟧ ⟦.Human⟧.
+// When you add an authenticator of your own, add a case for an ordinary
+// caller of it, sent through it, which must be refused too.
+func Test⟦.Plural⟧NeedAGrantToWrite(t *testing.T) {
+	app := newApp(t)
+	everyAccount := gorbital.Grants("user", ⟦.Package⟧.Module())
+	if slices.Contains(everyAccount, usecase.PermWrite) {
+		t.Errorf("the user role holds %s, so every account can change every ⟦.Human⟧", usecase.PermWrite)
+	}
+	publisher := app.As(gorbitaltest.User("usr_ada", usecase.PermWrite))
+	var website api⟦.Ident⟧
+	publisher.Post(collection, map[string]any{⟦.BodyFields "Website"⟧}).JSON(t, &website)
+	item := collection + "/" + website.ID
+
+	account := app.As(gorbitaltest.User("usr_bob", everyAccount...))
+⟦- else -⟧
 // Test⟦.Plural⟧NeedAGrantToWrite checks who holds ⟦.PermWrite⟧: nobody, until
 // the app names a role for it in module.go and grants that role. The
 // account here is real, signed up through sign-in, so its permissions are
@@ -161,6 +185,7 @@ func Test⟦.Plural⟧NeedAGrantToWrite(t *testing.T) {
 	item := collection + "/" + website.ID
 
 	account, _ := app.SignUp(t, "bob@example.com")
+⟦- end⟧
 	account.Get(item).AssertStatus(t, http.StatusOK)
 	account.Post(collection, map[string]any{⟦.BodyFields "By any account"⟧}).AssertProblem(t, http.StatusForbidden, "forbidden")
 	account.Patch(item, map[string]any{"version": 1, ⟦quote $t.Name⟧: "By any account"}).AssertProblem(t, http.StatusForbidden, "forbidden")

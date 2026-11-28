@@ -20,7 +20,7 @@ becomes, with your module's description,
 {Name: usecase.PermWrite, Description: "Create, change and delete catalogues", Roles: nil},
 ```
 
-or names the role that may publish instead of `nil`: `platform_admin`, or a role of your own such as `editor`, which `gorbital.New` declares because a module names it. Then give that role to the accounts that publish, with `go run ./cmd/api grant-role <email> <role>`: an account without it now gets 403 on create, update and delete. Reads don't change. To keep it that way, copy `Test<Plural>NeedAGrantToWrite` from a module `orb gen module --scope public` generates now: it signs up a real account and expects every write refused.
+or names the role that may publish instead of `nil`: a role of your own such as `editor`, which `gorbital.New` declares because a module names it. Then give that role to the accounts that publish, with `go run ./cmd/api grant-role <email> editor`: an account without it now gets 403 on create, update and delete. `platform_admin` works too, but sign-in requires a second factor for it, so a password-only session that holds it gets 403 `mfa_required`, and an API key never gets its permissions. An app without sign-in (`auth: none` in `gorbital.yaml`) has no roles to grant and answered every write with 401 already; `Roles: nil` keeps it that way until it adds an authenticator of its own. Reads don't change. To keep it that way, copy `Test<Plural>NeedAGrantToWrite` from a module `orb gen module --scope public` generates now: it signs up a real account and expects every write refused.
 
 **`--scope custom`: decide on the locked row, and on the record an update stores.** The generated delete read the record without a lock, asked `Policy.CanWrite`, and deleted it outside a transaction, so a policy that depends on the record's state could be raced; and update asked `CanWrite` about the record as it was but not as it would be, so a writer could move a record to where they couldn't have created it. In `internal/modules/<module>/usecase/delete_<name>.go`, `Delete<Name>` becomes
 
@@ -54,7 +54,13 @@ and in `usecase/update_<name>.go`, inside the `InTx` function, ask about the upd
 		updated, err = tx.UpdateTicket(ctx, next)
 ```
 
-`policy.go` doesn't change, but read your `CanWrite` again: it is now also asked about the record an update would store, so a rule that refuses a state refuses moving a record into it.
+`policy.go` doesn't change, but read your `CanWrite` again: it is now also asked about the record an update would store, so a rule that refuses a state refuses moving a record into it. Return `domain.ErrInvalid<Name>` for that refusal to answer 422 `validation_failed`.
+
+`storeError` in `usecase/service.go` didn't pass `domain.ErrUnauthenticated` through, although `policy.go` names it as a refusal, so a policy returning it answered 401 on create and 500 on get, update and delete. Add it to the list:
+
+```go
+		gorbital.ErrNotImplemented, domain.ErrUnauthenticated,
+```
 
 ## Upgrading to v0.3.5
 

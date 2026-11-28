@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"bytes"
+	"go/format"
 	"os"
 	"path/filepath"
 	"slices"
@@ -218,6 +219,16 @@ func TestCustomShipsARedTest(t *testing.T) {
 			t.Errorf("the update use case doesn't call %s:\n%s", want, update)
 		}
 	}
+	// Every error the policy may return reaches the caller as itself, not
+	// as a 500: storeError passes each one through.
+	service := moduleFile(t, files, d.Dir()+"/usecase/service.go")
+	_, known, _ := strings.Cut(service, "known := []error{")
+	known, _, _ = strings.Cut(known, "}")
+	for _, want := range []string{"gorbital.ErrNotImplemented", "domain.ErrUnauthenticated", "domain.ErrInvalid" + d.Ident, "domain.Err" + d.Ident + "NotFound"} {
+		if !strings.Contains(known, want) {
+			t.Errorf("storeError doesn't pass %s through, though policy.go may return it:\n%s", want, known)
+		}
+	}
 	if asked, stored := strings.Index(update, "s.policy.CanWrite(ctx, next)"), strings.Index(update, "tx.Update"+d.Ident+"(ctx, next)"); asked < 0 || stored < 0 || asked > stored {
 		t.Errorf("the update use case stores the record before asking the policy about it:\n%s", update)
 	}
@@ -268,6 +279,55 @@ func TestPublicReadsAreOpenAndWritesAreNot(t *testing.T) {
 	for _, want := range []string{"NeedAGrantToWrite", "app.SignUp(t,", "authhttp.New()", `gorbital.Grants("user",`} {
 		if !strings.Contains(test, want) {
 			t.Errorf("%s_test.go has no %s", d.Package, want)
+		}
+	}
+	if !strings.Contains(module, "grant-role <email> editor") {
+		t.Errorf("module.go doesn't say how to grant the permission:\n%s", module)
+	}
+}
+
+// TestPublicWithoutSignIn checks a public module in an app that serves no
+// sign-in (orb new --auth none): it has no accounts to sign up, no roles
+// to grant and no grant-role command, so neither the module's comment nor
+// its test may assume them. The test still refuses a caller holding what
+// the user role grants.
+func TestPublicWithoutSignIn(t *testing.T) {
+	fields, err := ParseModuleFields(scopeGoldenFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewModuleData("example.com/app", "Record", fields, ResourceOptions{Scope: ScopePublic, Migration: "20260101000000", NoSignIn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := RenderModule(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := moduleFile(t, files, d.Dir()+"/module.go")
+	test := moduleFile(t, files, d.Dir()+"/"+d.Package+"_test.go")
+	for name, src := range map[string]string{"module.go": module, d.Package + "_test.go": test} {
+		for _, forbidden := range []string{"grant-role", "authhttp", "SignUp", "platform_admin"} {
+			if strings.Contains(src, forbidden) {
+				t.Errorf("%s names %s in an app without sign-in", name, forbidden)
+			}
+		}
+	}
+	if !strings.Contains(module, "Roles: nil}") || !strings.Contains(module, "gorbital.WithAuth") {
+		t.Errorf("module.go doesn't hold the write permission back, or doesn't say the app decides who writes:\n%s", module)
+	}
+	for _, want := range []string{"NeedAGrantToWrite", `everyAccount := gorbital.Grants("user",`, `gorbitaltest.User("usr_bob", everyAccount...)`} {
+		if !strings.Contains(test, want) {
+			t.Errorf("%s_test.go has no %s", d.Package, want)
+		}
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f.Path, ".go") {
+			if _, err := format.Source(f.Content); err != nil {
+				t.Errorf("%s isn't valid Go: %v", f.Path, err)
+			} else if formatted, _ := format.Source(f.Content); !bytes.Equal(formatted, f.Content) {
+				t.Errorf("%s isn't gofmt-formatted", f.Path)
+			}
 		}
 	}
 }
