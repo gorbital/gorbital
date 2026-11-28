@@ -1,9 +1,11 @@
 package ratelimit_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +49,47 @@ func TestAllowBurstAndRefill(t *testing.T) {
 	c.Advance(time.Second)
 	if ok, _ := l.Allow("1.2.3.4"); !ok {
 		t.Error("Allow() after 1s refill = false, want true")
+	}
+}
+
+// TestLimiterConcurrentTakesNeverExceedBudget attacks Limiter with many
+// goroutines taking from one key at once, starting together on a key the
+// limiter has never seen, so they also race to create its bucket. The clock
+// is frozen, so no token refills: in total exactly the burst may pass. Run
+// with -race.
+func TestLimiterConcurrentTakesNeverExceedBudget(t *testing.T) {
+	const (
+		burst      = 20
+		goroutines = 32
+		takesEach  = 50
+	)
+	c := &clock{now: time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)}
+	l := ratelimit.New(1.0/3600, burst, ratelimit.WithClock(c.Now))
+
+	var (
+		allowed atomic.Int64
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+	)
+	for range goroutines {
+		wg.Go(func() {
+			<-start
+			for range takesEach {
+				d, err := l.Take(context.Background(), "203.0.113.7")
+				if err != nil {
+					t.Errorf("Take() error = %v", err)
+					return
+				}
+				if d.Allowed {
+					allowed.Add(1)
+				}
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if got := allowed.Load(); got != burst {
+		t.Errorf("%d goroutines x %d takes allowed %d requests, want exactly the burst %d", goroutines, takesEach, got, burst)
 	}
 }
 

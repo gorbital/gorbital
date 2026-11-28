@@ -1,6 +1,7 @@
 package authhttp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -62,6 +63,73 @@ func noSecretsStored(t *testing.T, dbURL string, keys ...string) {
 		if strings.Contains(text, k[len(authlib.APIKeyPrefix)+27:]) {
 			t.Errorf("an API key's secret is stored in audit events or jobs")
 		}
+	}
+}
+
+// TestAPIKeyStoredOnlyAsHash attacks ADR-0058's "only the hash of an API
+// key is stored" on the real store: after a key is created over HTTP, no
+// column of its auth_api_keys row may hold the key or its secret part, in
+// any type, and secret_hash must be the key's SHA-256. Columns are read as
+// Go values rather than as row text, where bytea shows as hex and a
+// plaintext stored in it would go unseen.
+func TestAPIKeyStoredOnlyAsHash(t *testing.T) {
+	a, dbURL := newAppWithURL(t, nil)
+	h := a.Handler()
+	ada, _ := signIn(t, a, "ada@example.com", "")
+	expires := time.Now().Add(7 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	key, id := createKey(t, h, "/v1/auth/api-keys", fmt.Sprintf(`{"name":"CI","expires_at":%q,"password":%q}`, expires, testPassword), ada)
+	lookupID, err := authlib.ParseAPIKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := key[len(authlib.APIKeyPrefix)+len(lookupID)+1:]
+
+	pool, err := pgxpool.New(context.Background(), dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	rows, err := pool.Query(context.Background(), `SELECT * FROM auth_api_keys WHERE id = $1`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("no auth_api_keys row for %s: %v", id, rows.Err())
+	}
+	values, err := rows.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns := map[string]any{}
+	for i, f := range rows.FieldDescriptions() {
+		columns[f.Name] = values[i]
+		if holds(values[i], key) || holds(values[i], secret) {
+			t.Errorf("column %s holds the API key or its secret", f.Name)
+		}
+	}
+	if columns["lookup_id"] != lookupID {
+		t.Errorf("lookup_id = %v, want the key's lookup ID %q", columns["lookup_id"], lookupID)
+	}
+	if got, _ := columns["secret_hash"].([]byte); !bytes.Equal(got, authlib.HashAPIKey(key)) {
+		t.Errorf("secret_hash = %x, want the key's SHA-256 %x", got, authlib.HashAPIKey(key))
+	}
+}
+
+// holds reports whether v, a column value as pgx returns it, contains s:
+// as text, as bytes, or in an array element.
+func holds(v any, s string) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.Contains(v, s)
+	case []byte:
+		return bytes.Contains(v, []byte(s))
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return holds(e, s) })
+	case []string:
+		return slices.ContainsFunc(v, func(e string) bool { return strings.Contains(e, s) })
+	default:
+		return strings.Contains(fmt.Sprint(v), s)
 	}
 }
 

@@ -240,6 +240,76 @@ func TestLogout(t *testing.T) {
 	}
 }
 
+// TestSignInIssuesAFreshSession attacks sign-in with session fixation: a
+// credential planted in the browser before the person signs in, either a
+// token the attacker made up or the attacker's own valid session, must
+// never become the person's session. Signing in issues a new token, the
+// planted one stays unauthenticated or the attacker's, and the new one is
+// the person's.
+func TestSignInIssuesAFreshSession(t *testing.T) {
+	a := newApp(t, nil)
+	h := a.Handler()
+	signIn(t, a, "ada@example.com", "")
+	malloryBearer, _ := signIn(t, a, "mallory@example.com", "")
+	malloryCookie := cookieHeader(t, do(t, h, "POST", "/v1/auth/login", fmt.Sprintf(`{"email":"mallory@example.com","password":%q}`, testPassword)))
+	invented, _ := authlib.NewToken()
+
+	// whoIs returns the status of GET /v1/auth/me with headers and the
+	// signed-in user's email.
+	whoIs := func(headers []string) (int, string) {
+		t.Helper()
+		r := do(t, h, "GET", "/v1/auth/me", "", headers...)
+		user, _ := r.json["user"].(map[string]any)
+		email, _ := user["email"].(string)
+		return r.code, email
+	}
+
+	tests := []struct {
+		name      string
+		planted   []string
+		transport string
+		wantOwner string // who the planted credential signs in afterwards; empty: nobody
+	}{
+		{"invented cookie", []string{"Cookie", "__Host-session=" + invented}, "cookie", ""},
+		{"invented cookie, bearer sign-in", []string{"Cookie", "__Host-session=" + invented}, "bearer", ""},
+		{"attacker's session cookie", malloryCookie, "cookie", "mallory@example.com"},
+		{"attacker's bearer token", malloryBearer, "cookie", "mallory@example.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := do(t, h, "POST", "/v1/auth/login", fmt.Sprintf(`{"email":"ada@example.com","password":%q,"transport":%q}`, testPassword, tt.transport), tt.planted...)
+			if r.code != http.StatusOK {
+				t.Fatalf("login with a planted credential = %d %s, want 200", r.code, r.body)
+			}
+			fresh := []string{"Authorization", "Bearer " + fmt.Sprint(r.json["token"])}
+			if tt.transport == "cookie" {
+				fresh = cookieHeader(t, r)
+			}
+			if credential(fresh) == credential(tt.planted) {
+				t.Errorf("sign-in issued the planted credential %q", tt.planted[1])
+			}
+			if code, email := whoIs(fresh); code != http.StatusOK || email != "ada@example.com" {
+				t.Errorf("GET /v1/auth/me with the new session = %d %q, want 200 ada@example.com", code, email)
+			}
+			code, email := whoIs(tt.planted)
+			switch {
+			case tt.wantOwner == "" && code != http.StatusUnauthorized:
+				t.Errorf("GET /v1/auth/me with the planted credential = %d %q, want 401", code, email)
+			case tt.wantOwner != "" && (code != http.StatusOK || email != tt.wantOwner):
+				t.Errorf("GET /v1/auth/me with the planted credential = %d %q, want 200 %s", code, email, tt.wantOwner)
+			}
+		})
+	}
+}
+
+// credential returns the token in a Cookie or Authorization header pair.
+func credential(header []string) string {
+	if _, token, ok := strings.Cut(header[1], "__Host-session="); ok {
+		return token
+	}
+	return strings.TrimPrefix(header[1], "Bearer ")
+}
+
 // TestChecksBehindASessionAreLimited is the reviewers' proof of concept over
 // HTTP: with a stolen session and a new client address for every request,
 // the password can't be guessed through the changes that check it (security

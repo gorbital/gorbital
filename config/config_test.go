@@ -48,6 +48,43 @@ func TestSecretNeverLeaks(t *testing.T) {
 	}
 }
 
+// TestSecretRedactedInDerivedLoggersAndGroups attacks Secret's log
+// redaction with secrets that aren't top-level attributes of a record:
+// bound with logger.With, inside slog.Group (nested too), and after
+// logger.WithGroup, through both standard handlers. TestSecretNeverLeaks
+// covers top-level attributes.
+func TestSecretRedactedInDerivedLoggersAndGroups(t *testing.T) {
+	s := config.NewSecret("hunter2")
+	tests := []struct {
+		name string
+		log  func(l *slog.Logger)
+	}{
+		{"logger.With", func(l *slog.Logger) { l.With("db_password", s).Info("connected") }},
+		{"slog.Group", func(l *slog.Logger) { l.Info("connected", slog.Group("db", "password", s)) }},
+		{"nested slog.Group", func(l *slog.Logger) {
+			l.Info("connected", slog.Group("db", slog.Group("auth", "password", s)))
+		}},
+		{"logger.With slog.Group", func(l *slog.Logger) { l.With(slog.Group("db", "password", s)).Info("connected") }},
+		{"logger.WithGroup", func(l *slog.Logger) { l.WithGroup("db").Info("connected", "password", s) }},
+		{"logger.WithGroup then With", func(l *slog.Logger) { l.WithGroup("db").With("password", s).Info("connected") }},
+	}
+	handlers := map[string]func(*bytes.Buffer) slog.Handler{
+		"text": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+		"json": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+	}
+	for _, tt := range tests {
+		for name, handler := range handlers {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				var out bytes.Buffer
+				tt.log(slog.New(handler(&out)))
+				if strings.Contains(out.String(), "hunter2") || !strings.Contains(out.String(), "[redacted]") {
+					t.Errorf("logged %s, want the secret as [redacted]", out.String())
+				}
+			})
+		}
+	}
+}
+
 func TestSecretUnmarshalText(t *testing.T) {
 	var s config.Secret
 	if err := s.UnmarshalText([]byte("token")); err != nil || s.Reveal() != "token" {

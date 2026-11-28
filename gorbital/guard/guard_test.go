@@ -342,3 +342,53 @@ func problemCode(body []byte) string {
 	_ = json.Unmarshal(body, &p)
 	return p.Code
 }
+
+// TestRateLimitByIPIgnoresSpoofedForwardedFor attacks guard.RateLimit with
+// guard.ByIP behind httpx.TrustedProxies: a client connecting directly, from
+// a peer outside the trusted ranges, sends a different X-Forwarded-For on
+// every request to get a fresh budget each time. Its forwarding header must
+// be ignored, so the request after the budget is limited. Through a trusted
+// proxy, the same distinct values are distinct clients, which shows the
+// header is read when it should be.
+func TestRateLimitByIPIgnoresSpoofedForwardedFor(t *testing.T) {
+	const budget = 3
+	s := mount(t, routes(func(r *gorbital.Router) {
+		gorbital.Get(r.Group("/v1/catalog", guard.Public()), "/{id}", ok[idInput], guard.RateLimit(budget, time.Minute, guard.ByIP()))
+	}))
+	trusted, err := httpx.ParseTrustedProxies("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httpx.TrustedProxies(trusted)(s.mux)
+	send := func(remoteAddr, forwardedFor string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/catalog/bok_1", nil)
+		req.RemoteAddr = remoteAddr
+		req.Header.Set("X-Forwarded-For", forwardedFor)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	tests := []struct {
+		name, peer string
+		wantLast   int
+	}{
+		{"untrusted peer spoofing", "192.0.2.1:1234", http.StatusTooManyRequests},
+		{"trusted proxy forwarding", "10.0.0.1:1234", http.StatusOK},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for n := range budget + 1 {
+				spoofed := "198.51." + strconv.Itoa(100+i) + "." + strconv.Itoa(n+1)
+				got := send(tt.peer, spoofed)
+				switch {
+				case n < budget && got != http.StatusOK:
+					t.Fatalf("request %d from %s as %s = %d, want 200", n+1, tt.peer, spoofed, got)
+				case n == budget && got != tt.wantLast:
+					t.Fatalf("request %d from %s as %s = %d, want %d", n+1, tt.peer, spoofed, got, tt.wantLast)
+				}
+			}
+		})
+	}
+}

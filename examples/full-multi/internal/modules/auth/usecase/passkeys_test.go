@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	authlib "gorbital.dev/modules/auth"
 	"gorbital.dev/modules/auth/passkey"
@@ -199,6 +200,50 @@ func TestPasskeyRejections(t *testing.T) {
 	plain := newFixture(t)
 	if _, err := plain.svc.BeginPasskeyLogin(requestCtx()); !errors.Is(err, authdomain.ErrPasskeysUnavailable) {
 		t.Errorf("BeginPasskeyLogin() without a relying party error = %v", err)
+	}
+}
+
+// TestPasskeySignInCeremonyExpires attacks passwordless sign-in with a
+// ceremony finished late: a passkey's valid response to a ceremony started
+// passkey.CeremonyTTL ago must be refused, so a captured ceremony token and
+// response can't be replayed later. The service's clock moves; the WebAuthn
+// library's own timeout uses the real clock and doesn't see it, so this
+// checks the service's expiry. Just before the TTL the same steps succeed.
+func TestPasskeySignInCeremonyExpires(t *testing.T) {
+	f := newFixture(t, withPasskeys)
+	f.signUp(t, "ada@example.com")
+	ctx, _ := f.login(t, "ada@example.com")
+	laptop := passkeytest.New(passkeyOrigin)
+	f.addPasskey(t, ctx, password, laptop)
+
+	tests := []struct {
+		name    string
+		after   time.Duration
+		wantErr error
+	}{
+		{"just before the TTL", passkey.CeremonyTTL - time.Nanosecond, nil},
+		{"at the TTL", passkey.CeremonyTTL, authdomain.ErrInvalidPasskey},
+		{"long after the TTL", time.Hour, authdomain.ErrInvalidPasskey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := f.svc.BeginPasskeyLogin(requestCtx())
+			if err != nil {
+				t.Fatalf("BeginPasskeyLogin() error = %v", err)
+			}
+			resp, err := laptop.Get(c.Options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.clock.advance(tt.after)
+			res, err := f.svc.FinishPasskeyLogin(requestCtx(), c.Token, resp)
+			switch {
+			case tt.wantErr == nil && (err != nil || res.Token == ""):
+				t.Fatalf("FinishPasskeyLogin() %v after the start: session %t, error %v; want a session", tt.after, res.Token != "", err)
+			case tt.wantErr != nil && (!errors.Is(err, tt.wantErr) || res.Token != ""):
+				t.Fatalf("FinishPasskeyLogin() %v after the start: session %t, error %v; want %v", tt.after, res.Token != "", err, tt.wantErr)
+			}
+		})
 	}
 }
 
