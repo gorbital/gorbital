@@ -4,16 +4,41 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
-## Unreleased
+## Upgrading to v0.3.6
+
+**A security release: upgrade every app.** It fixes or documents what the [internal review of the v0.3 diff](../security/2026-11-v0.3-internal-review.md) found. Nothing in the library's API changes, and the library adds no migration. Most apps need only the library:
+
+```bash
+go get gorbital.dev@v0.3.6 gorbital.dev/gorbital@v0.3.6   # and each gorbital.dev/modules/... your go.mod lists
+go mod tidy
+go install gorbital.dev/cli/cmd/orb@v0.3.6
+```
+
+Some fixes are in code `orb` wrote into your app, which upgrading the library doesn't change. Find your app below; each row links to what to do.
+
+| If your app | Do this |
+|---|---|
+| Leaves `MethodAPIKeys` out of `authhttp.Methods` (`orb new --auth basic`) | [Refuse API keys](#api-keys-in-an-app-that-doesnt-serve-them): `go get` is enough with the library's sign-in; a copy in `internal/modules/auth` needs five lines, and existing keys should be revoked |
+| Has a module made with `orb gen module --scope public` | [Take the write permission away from `user`](#modules-made-with---scope-public-or---scope-custom) |
+| Has a module made with `orb gen module --scope custom` | [Decide on the locked row, and on the record an update stores](#modules-made-with---scope-public-or---scope-custom) |
+| Was created with `orb new --scope <name>` other than `organisation`, and ran `orb add rls` | [Its tenant tables have no row-level security](#row-level-security-in-an-app-with-a-named-scope): `orb upgrade`, then a new migration |
+| Was created with `orb new --scope custom` | [Check the authorizer](#the-authorizer-of-an-app-with-a-custom-scope) against the duties its stub now lists |
+| Has a `ScopeAuthorizer` of its own written from the docs (the tenancy guide, `ExampleScopeAuthorizer`, the [per-user grants](access-control.md#per-user-permissions) in the access-control guide) | Check it against the same duties as [a custom scope's authorizer](#the-authorizer-of-an-app-with-a-custom-scope): the published examples skipped some of them |
+| Is on the v0.1 layout and has storage | `orb upgrade` now brings the fixed `/ops/storage` error described [under v0.3.5](#upgrading-to-v035). An app that ejected `ops` still makes that change by hand |
+| Uses `orb dev --fresh` or the Dev Portal's reset | Nothing: `orb` v0.3.6 resets only a database on this machine, decided from where pgx connects |
+
+### Jobs logs
 
 **Your app needs no code changes.** What changes is in River's logs, which `modules/jobs` sends to the logger `jobs.WithLogger` gives it: an attribute holding a slice, map, struct or other value that would print an email address, under slog's text or JSON handler, is now logged as a string with the address replaced by `[email]`, instead of in its structured form. A value that would print no address keeps its form, so most lines are unchanged, with two exceptions: errors and Stringers are logged as their redacted text, as before, and a value that can't be checked within bounds (more than 65,536 parts, counting a shared part each time it is reached; more than 64 levels; or a map, slice or pointer that contains itself) is logged as a redacted string of whichever of its text and JSON forms could be made. Two placeholders can also appear: `!REDACTED: value could not be rendered`, for a value whose `Error`, `String`, `MarshalText` or `MarshalJSON` method panics or that neither form can render within those bounds (such as a map or slice that contains itself, unless only through unexported struct fields, which the JSON form skips), and `!REDACTED: group nested too deep`, for groups nested more than 16 deep. An address in an attribute key or group name is redacted too. There is nothing to do unless something parses those fields of River's log lines as JSON objects or arrays; if it does, let it accept a string there too.
+
+### API keys in an app that doesn't serve them
 
 **A security fix for apps that leave `MethodAPIKeys` out of `authhttp.Methods`**, which `orb new --auth basic` does. Such an app's auth middleware still authenticated API keys, so keys created on its database while the method was served, by this app or another, kept working on every route their scopes allowed, and the routes to revoke them were 404 ([changelog](../../CHANGELOG.md)). After the fix the app refuses every API key, as it refuses an unknown token: a request carrying one has no actor, and routes that need one answer 401. Nothing in the API, the OpenAPI document or the database changes.
 
 | Your app | What to do |
 |---|---|
 | Serves `MethodAPIKeys`: no `Methods` call, or one that names it (`orb new --auth full`) | Nothing. Its keys work as before |
-| Imports `gorbital.dev/gorbital/authhttp` from the library, with a `Methods` call that leaves `MethodAPIKeys` out | `go get gorbital.dev/gorbital@<release>` with the release that carries the fix, then `go mod tidy` |
+| Imports `gorbital.dev/gorbital/authhttp` from the library, with a `Methods` call that leaves `MethodAPIKeys` out | `go get gorbital.dev/gorbital@v0.3.6`, then `go mod tidy` |
 | Has its own copy of sign-in in `internal/modules/auth`, as `orb new` writes it since v0.2.1, whose `options.go` declares `Methods` | Make the change by hand. **`orb upgrade` doesn't bring it**: `gorbital.lock` records the module as ejected, the app's own code, and upgrades never change ejected modules; once `go.mod` requires a library release with the fix, `orb doctor` warns that the library's `authhttp` changed since the copy. In `internal/modules/auth/authhttp.go`, replace the last line of `Middleware` with the block below |
 | Has its own copy whose `options.go` declares no `Methods`, or is on the v0.1 layout | Nothing: those apps serve every method |
 
@@ -26,6 +51,8 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 ```
 
 After the change, keys created before stay in `auth_api_keys`, unusable. Revoke them in the database, which records no audit event: `UPDATE auth_api_keys SET revoked_at = now(), revoked_reason = 'revoked_by_admin' WHERE revoked_at IS NULL;` This revokes every key in the table, including those of another app on the same database that still serves the method; narrow the `WHERE` clause if one does. Serving `MethodAPIKeys` again to revoke them through the API works too, but every unexpired key works again for as long as the method is served. Before you leave `MethodTOTP` out of an app that has served it, read [configuring sign-in](configuring-sign-in.md#options-that-were-planned-and-dropped): accounts that enrolled an authenticator app can't sign in without it.
+
+### Modules made with `--scope public` or `--scope custom`
 
 **Modules generated with `orb gen module --scope public` or `--scope custom` need a change by hand.** `orb upgrade` never rewrites a module's code, so the generator's fixes reach new modules only ([changelog](../../CHANGELOG.md)).
 
@@ -167,7 +194,7 @@ go mod tidy
 
 Build and deploy with the latest Go patch release (1.26.11 or newer, or 1.27.4 or newer on Go 1.27).
 
-**Apps on the v0.1 layout, and apps that ejected `ops`, keep their own copy of `/ops/storage`**, so upgrading the library doesn't change what it returns: a failed storage check still puts the driver's error, with its request ID and any access-key message, in the response's `error` field. Make the change [#37](https://github.com/gorbital/gorbital/pull/37) made to the v0.1 golden apps: in `internal/modules/ops/usecase/storage.go`, put a fixed description in `StorageStatus`'s `Error` instead of `err.Error()` and log the error; in `service.go`, add a `Logger *slog.Logger` to `Deps` and keep it in `NewService`, discarding when it's nil; and in `internal/app/app.go`, pass `Logger: a.logger` with the ops dependencies. For a v0.1 app the `orb` release after v0.3.5 brings the same change through `orb upgrade`, which merges it into the generated files; copy it exactly, or `orb upgrade --layout v0.2` later counts the ops module as changed and keeps it as your code. An app that ejected `ops` owns the module, and `orb upgrade` leaves it alone: make the change by hand.
+**Apps on the v0.1 layout, and apps that ejected `ops`, keep their own copy of `/ops/storage`**, so upgrading the library doesn't change what it returns: a failed storage check still puts the driver's error, with its request ID and any access-key message, in the response's `error` field. Make the change [#37](https://github.com/gorbital/gorbital/pull/37) made to the v0.1 golden apps: in `internal/modules/ops/usecase/storage.go`, put a fixed description in `StorageStatus`'s `Error` instead of `err.Error()` and log the error; in `service.go`, add a `Logger *slog.Logger` to `Deps` and keep it in `NewService`, discarding when it's nil; and in `internal/app/app.go`, pass `Logger: a.logger` with the ops dependencies. For a v0.1 app `orb` v0.3.6 brings the same change through `orb upgrade`, which merges it into the generated files; copy it exactly, or `orb upgrade --layout v0.2` later counts the ops module as changed and keeps it as your code. An app that ejected `ops` owns the module, and `orb upgrade` leaves it alone: make the change by hand.
 
 ## Upgrading to v0.3.0
 
