@@ -115,9 +115,10 @@ Parsers of untrusted input have `Fuzz*` tests next to their table tests (trusted
 cd modules/auth && go test -run '^$' -fuzz '^FuzzParseAPIKey$' -fuzztime 30s .   # one target
 scripts/fuzz.sh -list                                                            # every target
 FUZZTIME=1m scripts/fuzz.sh                                                      # every target, 1 minute each
+FUZZ_SHARD=2/4 scripts/fuzz.sh                                                   # a quarter of them, as one CI job runs
 ```
 
-Seeds come from the table tests (`f.Add`). An input that failed is saved under the package's `testdata/fuzz/FuzzXxx/`; commit it with the fix, and plain `go test` replays it from then on. The `Fuzz` workflow runs every target for 15 seconds on pull requests and 5 minutes nightly, and uploads failing inputs as an artifact.
+Seeds come from the table tests (`f.Add`). An input that failed is saved under the package's `testdata/fuzz/FuzzXxx/`; commit it with the fix, and plain `go test` replays it from then on. The `Fuzz` workflow runs every target for 15 seconds on pull requests and 5 minutes nightly, split across four jobs so the nightly fits in a job's time limit, and uploads failing inputs as an artifact, also from a job that was cancelled or ran out of time. The golden apps' copies of sign-in (`examples/*/internal/modules/auth`) are skipped, because they are the library's code and its fuzz tests; `FUZZ_COPIES=1` includes them.
 
 ## Benchmarks
 
