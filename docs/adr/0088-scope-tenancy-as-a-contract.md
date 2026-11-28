@@ -56,7 +56,7 @@ The second is the real defect. The first is a promise: the framework must not de
 | Option | Verdict |
 |---|---|
 | Rename both to `ScopeID` and `gorbital.scope_id` | Rejected: `OrgID` is in the stable `actor` package and is already written into every audit row; `OrgSetting` is named in row-level-security policies inside users' live databases. Renaming either changes the meaning of stored data |
-| **Keep both names and values; document them as *the scope*. New apps use `gorbital.scope_id` through `postgres.WithScope`; existing apps keep `gorbital.org_id`** | **Chosen** |
+| **Keep both names and values; document them as *the scope*. New apps use `gorbital.org_id` through `postgres.WithScope` (`postgres.ScopeSetting`, the same setting as `OrgSetting`); existing apps keep it too** | **Chosen**. *Corrected 2026-11-28:* this row said new apps use `gorbital.scope_id`; the code never did. `ScopeSetting` is `OrgSetting`, so every app, whatever its scope, sets `gorbital.org_id` |
 
 ## Decision
 
@@ -138,7 +138,7 @@ Everything below keeps working unchanged for all of v0.x, deprecated in the docu
 
 ### 7. Not configurable
 
-The database session setting for a **new** app is fixed at `gorbital.scope_id`. It is invisible to users, generated row-level-security policies depend on it, and making it a choice buys nothing but variance. `Scope.Session` is still a function, so an app may set anything it likes — but `orb new` never writes a different one.
+The database session setting for a **new** app is fixed at `gorbital.org_id` (`postgres.ScopeSetting`, the same setting existing apps use). *Corrected 2026-11-28:* this section said `gorbital.scope_id`, which the code never used. It is invisible to users, generated row-level-security policies depend on it, and making it a choice buys nothing but variance. `Scope.Session` is still a function, so an app may set anything it likes — but `orb new` never writes a different one.
 
 ## Threat model
 
