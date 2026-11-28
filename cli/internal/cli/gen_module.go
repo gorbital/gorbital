@@ -512,8 +512,8 @@ func moduleSummary(d recipes.ModuleData, plan genplan.Plan) string {
 			// command: who may write is the app's own decision.
 			b.WriteString("  Writers:     none: the app serves no sign-in, so writes answer 401 until\n")
 			b.WriteString("               it decides who may write, with an authenticator of its own\n")
-			b.WriteString("               (gorbital.WithAuth) that gives the permission to its callers,\n")
-			fmt.Fprintf(&b, "               or a guard of its own on the writes in %s/delivery\n", d.Dir())
+			b.WriteString("               (gorbital.WithAuth) that puts an actor holding the permission\n")
+			b.WriteString("               in the request\n")
 			break
 		}
 		b.WriteString("  Writers:     none until the app grants it: name a role of your own, such as\n")

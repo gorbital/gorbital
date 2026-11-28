@@ -175,8 +175,8 @@ func TestGenModulePublicSaysWhoWrites(t *testing.T) {
 		}, nil},
 		{"without sign-in", "none", []string{
 			"catalogues.catalogue.write (writes only; reads need none), held by no role yet",
-			"the app serves no sign-in, so writes answer 401", "gorbital.WithAuth", "internal/modules/catalogues/delivery",
-		}, []string{"grant-role", "platform_admin", "editor"}},
+			"the app serves no sign-in, so writes answer 401", "gorbital.WithAuth", "puts an actor holding the permission",
+		}, []string{"grant-role", "platform_admin", "editor", "guard of its own"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newMainApp(t, false)
@@ -396,6 +396,10 @@ func TestGeneratedCodePasses(t *testing.T) {
 		// module's own tests are red until its policy is written, so this
 		// one gets a policy before the suite runs.
 		{"gen", "module", "Catalogue", "name:string:unique", "blurb:text", "state:enum(draft,live)", "--scope", "public"},
+		// The same scope as generated in an app without sign-in (orb new
+		// --auth none): its test has no account to sign up, so it is
+		// generated here with auth: none and built and run with the rest.
+		{"no-sign-in", "gen", "module", "Leaflet", "title:string:unique", "--scope", "public"},
 		{"gen", "module", "Ticket", "subject:string:unique", "body:text", "state:enum(open,closed)", "--scope", "custom"},
 		{"policy"},
 		{"gen", "middleware", "RequireClientVersion", "--module", "customers"},
@@ -415,6 +419,20 @@ func TestGeneratedCodePasses(t *testing.T) {
 		case "policy":
 			writeTicketPolicy(t, dir)
 			writeTicketStateTest(t, dir)
+			continue
+		case "no-sign-in":
+			manifest := filepath.Join(dir, "gorbital.yaml")
+			before := readFile(t, manifest)
+			writeFile(t, manifest, before+"auth: none\n")
+			code, out, errOut := runOrb(t, append(args[1:], "--allow-dirty", "--no-input")...)
+			writeFile(t, manifest, before)
+			if code != 0 {
+				t.Fatalf("orb %s with auth: none = %d\n%s%s", strings.Join(args[1:], " "), code, out, errOut)
+			}
+			test := readFile(t, filepath.Join(dir, "internal", "modules", "leaflets", "leaflets_test.go"))
+			if strings.Contains(test, "authhttp") || !strings.Contains(test, `gorbital.Grants("user"`) {
+				t.Fatalf("the leaflets test isn't the variant without sign-in:\n%s", test)
+			}
 			continue
 		}
 		if code, out, errOut := runOrb(t, append(args, "--allow-dirty", "--no-input")...); code != 0 {
