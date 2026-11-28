@@ -255,7 +255,7 @@ func TestToolchainWarning(t *testing.T) {
 	for version, warns := range map[string]bool{
 		"go1.26.0": true, "go1.26.4": true, "go1.26rc1": true, "go1.26.5": true, "go1.26.10": true,
 		"go1.26.11": false, "go1.26.12": false,
-		"go1.27.0": true, "go1.27.3": true, "go1.27rc2": false, "go1.27.4": false, "go1.27.10": false,
+		"go1.27.0": true, "go1.27.3": true, "go1.27rc1": true, "go1.27rc2": true, "go1.27.4": false, "go1.27.10": false,
 		"go1.28.0": false, "go1.25.9": true,
 		"go1.26.5 X:boringcrypto": true, "go1.26.11 X:boringcrypto": false, "devel go1.27-abcdef": false,
 	} {

@@ -58,7 +58,7 @@ go run -C internal/tools/apicheck .
 
 Renaming a parameter doesn't change the listing. A changed listing is part of the pull request, so reviewers see every API change.
 
-At release, `.github/workflows/release-library.yml` runs `gorelease` for the tagged module against its previous release tag: it fails on incompatible changes and on a version number that doesn't match the change. Run it before tagging from the Actions tab ("Run workflow" with the module directory and version). It works once `gorbital.dev` and the previous release can be downloaded.
+Before tagging, `.github/workflows/release-library.yml` runs `gorelease` for a module against its previous release tag when dispatched from the Actions tab ("Run workflow" with the module directory and version): it fails on incompatible changes and on a version number that doesn't match the change. Tag pushes skip it, since the version then already exists. It works once `gorbital.dev` and the previous release can be downloaded.
 
 ## Methods pages: `docs/methods`
 

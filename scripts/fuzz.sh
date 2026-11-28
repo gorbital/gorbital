@@ -37,12 +37,13 @@ case "${1:-}" in
   *) echo "usage: [FUZZTIME=15s] scripts/fuzz.sh [-list]" >&2; exit 2 ;;
 esac
 
-if [[ ! $shard =~ ^([0-9]+)/([0-9]+)$ ]] || (( BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+if [[ ! $shard =~ ^([0-9]+)/([0-9]+)$ ]] || (( 10#${BASH_REMATCH[1]} < 1 || 10#${BASH_REMATCH[1]} > 10#${BASH_REMATCH[2]} )); then
   echo "FUZZ_SHARD must be i/n with 1 <= i <= n, such as 2/4; got $shard" >&2
   exit 2
 fi
-shard_index=${BASH_REMATCH[1]}
-shard_count=${BASH_REMATCH[2]}
+# Base 10, so a leading zero (08/09) isn't read as octal.
+shard_index=$((10#${BASH_REMATCH[1]}))
+shard_count=$((10#${BASH_REMATCH[2]}))
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
