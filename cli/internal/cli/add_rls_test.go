@@ -108,11 +108,24 @@ func TestAddRLSRefuses(t *testing.T) {
 	// no db/row_level_security.sql to cover them.
 	t.Run("custom scope", func(t *testing.T) {
 		newGitApp(t, "--auth", "basic", "--scope", "custom")
-		if _, _, errOut := addRLS(t, 1); !strings.Contains(errOut, "single-tenant") {
-			t.Errorf("stderr = %q", errOut)
+		_, _, errOut := addRLS(t, 1)
+		for _, want := range []string{"doesn't generate row-level security policies for a custom scope", "tables the app designed", "a migration of your own"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr = %q, want it to say %q", errOut, want)
+			}
+		}
+		if strings.Contains(errOut, "single-tenant") {
+			t.Errorf("stderr = %q calls a custom-scope app single-tenant", errOut)
 		}
 		if m, _ := filepath.Glob("db/migrations/*_row_level_security.sql"); len(m) != 0 {
 			t.Errorf("wrote %v in a custom-scope app", m)
+		}
+		app, err := findApp()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := planAddRLS(context.Background(), app); err == nil || !strings.Contains(err.Error(), "custom scope") {
+			t.Errorf("planAddRLS() error = %v, want the custom-scope refusal", err)
 		}
 	})
 	t.Run("older release", func(t *testing.T) {
