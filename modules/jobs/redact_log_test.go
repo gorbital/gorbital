@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gorbital.dev/mail"
 )
@@ -72,7 +73,39 @@ var innerHandlers = []struct {
 }
 
 // The types below hide an address from one rendering of a value or
-// another, so each of redactAny's renderings has a case only it catches.
+// another, so each of redactAny's renderings, and each error a handler
+// prints in a rendering's place, has a case only it catches.
+
+// jsonError fails MarshalJSON with an address in the error, which
+// JSONHandler prints in the value's place.
+type jsonError struct{}
+
+func (jsonError) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("no JSON for ada" + "@" + "example.com")
+}
+
+// textErrorJSONWorks fails MarshalText with an address in the error, which
+// TextHandler prints; encoding/json uses MarshalJSON instead.
+type textErrorJSONWorks struct{}
+
+func (textErrorJSONWorks) MarshalText() ([]byte, error) {
+	return nil, errors.New("no text for ada" + "@" + "example.com")
+}
+func (textErrorJSONWorks) MarshalJSON() ([]byte, error) { return []byte(`"user 42"`), nil }
+
+// holder lets a map contain itself through a struct field.
+type holder struct{ M map[string]any }
+
+// loopMarshaler holds a map %+v can't print, and marshals to an address.
+type loopMarshaler struct{ M map[string]any }
+
+func (loopMarshaler) MarshalJSON() ([]byte, error) {
+	return []byte(`{"to":"ada` + "@" + `example.com"}`), nil
+}
+
+// privateHolder lets a map contain itself through a field encoding/json
+// skips.
+type privateHolder struct{ m map[string]any }
 
 // jsonOnly shows an address only to encoding/json: %+v prints {}.
 type jsonOnly struct{}
@@ -133,9 +166,11 @@ func (n *nilStringer) String() string { return n.s }
 // TestRedactingHandlerCoversNestedValues attacks the handler with addresses
 // inside values of kind Any: slices, maps (as a value and as a key),
 // structs, pointers, byte slices, json.Marshalers and TextMarshalers, at
-// the top level, in groups, after logger.With and logger.WithGroup. Each
-// case is logged through TextHandler and JSONHandler, which render such
-// values differently; neither may write the address.
+// the top level, in groups, after logger.With and logger.WithGroup; with
+// values that contain themselves or are too big to walk; and with
+// addresses in attribute keys and group names. Each case is logged
+// through TextHandler and JSONHandler, which render such values
+// differently; neither may write the address, and each must write want.
 func TestRedactingHandlerCoversNestedValues(t *testing.T) {
 	const address = "ada@example.com"
 	tests := []struct {
@@ -205,7 +240,39 @@ func TestRedactingHandlerCoversNestedValues(t *testing.T) {
 			}
 			batch[len(batch)-1] = address
 			l.Info("send", "args", batch)
+		}, unrenderable},
+		{"map containing itself through a struct", func(l *slog.Logger) {
+			m := map[string]any{"to": address}
+			m["holder"] = holder{M: m}
+			l.Info("send", "args", m)
+		}, unrenderable},
+		{"map containing itself through an unexported field", func(l *slog.Logger) {
+			// %+v would loop; encoding/json skips the field and can render it.
+			m := map[string]any{"to": address}
+			m["holder"] = privateHolder{m: m}
+			l.Info("send", "args", m)
 		}, mail.RedactedAddress},
+		{"json.Marshaler around a map containing itself", func(l *slog.Logger) {
+			// %+v would loop; encoding/json calls MarshalJSON and doesn't.
+			m := map[string]any{}
+			m["self"] = m
+			l.Info("send", "args", loopMarshaler{M: m})
+		}, mail.RedactedAddress},
+		{"pointer loop", func(l *slog.Logger) {
+			n := &node{Name: address}
+			n.Next = n
+			l.Info("send", "args", n)
+		}, mail.RedactedAddress},
+		{"MarshalJSON error", func(l *slog.Logger) { l.Info("send", "args", jsonError{}) }, mail.RedactedAddress},
+		{"MarshalText error, MarshalJSON works", func(l *slog.Logger) {
+			l.Info("send", "args", textErrorJSONWorks{})
+		}, mail.RedactedAddress},
+		{"address in a key", func(l *slog.Logger) { l.Info("send", address, "x") }, mail.RedactedAddress},
+		{"address in a key of kind Any", func(l *slog.Logger) { l.Info("send", slog.Any(address, []int{1})) }, mail.RedactedAddress},
+		{"address in a group name", func(l *slog.Logger) { l.Info("send", slog.Group(address, "id", 1)) }, mail.RedactedAddress},
+		{"address in a key in a group", func(l *slog.Logger) { l.Info("send", slog.Group("job", address, 1)) }, mail.RedactedAddress},
+		{"address in a key after logger.With", func(l *slog.Logger) { l.With(address, 1).Info("send") }, mail.RedactedAddress},
+		{"address in logger.WithGroup", func(l *slog.Logger) { l.WithGroup(address).Info("send", "id", 1) }, mail.RedactedAddress},
 		{"groups nested past the cap", func(l *slog.Logger) {
 			a := slog.String("to", address)
 			for range maxGroupDepth + 4 {
@@ -232,7 +299,8 @@ func TestRedactingHandlerCoversNestedValues(t *testing.T) {
 	}
 }
 
-// node can point to itself; %+v prints the nested pointer as an address.
+// node can point to itself; %+v prints the nested pointer as an address,
+// and encoding/json follows it.
 type node struct {
 	Name string
 	Next *node
@@ -266,20 +334,19 @@ func (h recordingHandler) WithGroup(string) slog.Handler { return h }
 // logged, still of kind Any, so redaction doesn't change the shape of
 // River's logs.
 func TestRedactingHandlerKeepsValuesWithoutAddresses(t *testing.T) {
-	looped := &node{Name: "user 42"}
-	looped.Next = looped
 	shared := []any{"user 42"}
+	sharedNode := &node{Name: "user 42"}
 	values := map[string]any{
-		"pointer loop": looped,
-		"shared slice": []any{shared, shared, map[string]any{"again": shared}},
-		"slice":        []int64{1, 2, 3},
-		"map":          map[string]string{"kind": "welcome_email"},
-		"struct":       recipient{To: "user 42"},
-		"pointer":      &recipient{To: "user 42"},
-		"bytes":        []byte("no address here"),
-		"marshaler":    json.RawMessage(`{"id":42}`),
-		"nil":          nil,
-		"at sign only": []string{"@", "a@", "@b"},
+		"shared slice":   []any{shared, shared, map[string]any{"again": shared}},
+		"shared pointer": []*node{sharedNode, sharedNode, {Next: sharedNode}},
+		"slice":          []int64{1, 2, 3},
+		"map":            map[string]string{"kind": "welcome_email"},
+		"struct":         recipient{To: "user 42"},
+		"pointer":        &recipient{To: "user 42"},
+		"bytes":          []byte("no address here"),
+		"marshaler":      json.RawMessage(`{"id":42}`),
+		"nil":            nil,
+		"at sign only":   []string{"@", "a@", "@b"},
 	}
 	for name, value := range values {
 		t.Run(name, func(t *testing.T) {
@@ -301,5 +368,63 @@ func TestRedactingHandlerKeepsValuesWithoutAddresses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// dag shares each level's node between both children, so a renderer that
+// follows the pointers reaches 2^depth leaves.
+type dag struct {
+	To   string
+	L, R *dag
+}
+
+// TestRedactingHandlerBoundsSharedValues attacks the handler with values
+// that are small in memory but exponential to render, because each level
+// shares one pointer, slice or map between its children: rendering them in
+// full to check them would let one log line take seconds or hours. Each
+// must be logged quickly, with a bounded line, and without the address
+// held at the bottom.
+func TestRedactingHandlerBoundsSharedValues(t *testing.T) {
+	const address = "ada@example.com"
+	const depth = 30
+	values := map[string]func() any{
+		"pointers": func() any {
+			d := &dag{To: address}
+			for range depth {
+				d = &dag{L: d, R: d}
+			}
+			return d
+		},
+		"slices": func() any {
+			var s any = []any{address}
+			for range depth {
+				s = []any{s, s}
+			}
+			return s
+		},
+		"maps": func() any {
+			var m any = map[string]any{"to": address}
+			for range depth {
+				m = map[string]any{"l": m, "r": m}
+			}
+			return m
+		},
+	}
+	for name, value := range values {
+		for _, inner := range innerHandlers {
+			t.Run(name+"/"+inner.name, func(t *testing.T) {
+				v := value()
+				var out bytes.Buffer
+				l := slog.New(redactingHandler{inner: inner.new(&out)})
+				start := time.Now()
+				l.Info("send", "args", v)
+				if elapsed := time.Since(start); elapsed > time.Second {
+					t.Errorf("logging took %v, want under a second", elapsed)
+				}
+				if out.Len() > 4096 || strings.Contains(out.String(), address) {
+					t.Errorf("logged %d bytes: %.300s; want a short line without the address", out.Len(), out.String())
+				}
+			})
+		}
 	}
 }

@@ -14,10 +14,18 @@ import (
 
 // redactingHandler removes email addresses from River's log records: River
 // logs the error text of failed attempts itself, and providers' replies can
-// quote recipients. Logs carry IDs, not addresses (threat 19). The message
-// and every attribute are covered, at any depth: attributes bound with
-// With, attributes in groups, and values such as slices, maps and structs
-// that the inner handler would print with an address in them.
+// quote recipients. Logs carry IDs, not addresses (threat 19). The message,
+// attribute keys, group names and attribute values are covered, at any
+// depth: attributes bound with With, attributes in groups, and values such
+// as slices, maps and structs that the inner handler would print with an
+// address in them.
+//
+// Residual risk: a value of kind Any is rendered here to check it, and the
+// original is then passed to the inner handler, which renders it again. A
+// value whose rendering changes between the two (a String or MarshalJSON
+// method that returns something different each time, or a value another
+// goroutine mutates while it is logged) could show an address the check
+// didn't see. River logs no such values.
 type redactingHandler struct {
 	inner slog.Handler
 }
@@ -31,9 +39,10 @@ const maxGroupDepth = 16
 const (
 	// tooDeep replaces a group nested deeper than maxGroupDepth.
 	tooDeep = "!REDACTED: group nested too deep"
-	// unrenderable replaces a value whose Error, String, MarshalText or
-	// MarshalJSON method panicked: the inner handler would print the
-	// panic, which can quote an address.
+	// unrenderable replaces a value that could not be checked: one whose
+	// Error, String, MarshalText or MarshalJSON method panicked (the inner
+	// handler would print the panic, which can quote an address), or one
+	// neither %+v nor encoding/json can render within the walk's bounds.
 	unrenderable = "!REDACTED: value could not be rendered"
 )
 
@@ -59,50 +68,63 @@ func (h redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 }
 
 func (h redactingHandler) WithGroup(name string) slog.Handler {
-	return redactingHandler{inner: h.inner.WithGroup(name)}
+	return redactingHandler{inner: h.inner.WithGroup(mail.RedactAddresses(name))}
 }
 
-// redactAttr redacts an attribute's value: strings, groups (and the
-// LogValuers in them) up to maxGroupDepth, and values of kind Any. An
-// attribute with no address in it is returned with its value unchanged.
+// redactAttr redacts an attribute's key and value. Strings are redacted;
+// groups are followed, with the LogValuers in them resolved, up to
+// maxGroupDepth; values of kind Any are handled by redactAny, which may
+// replace them with a string. Other kinds (numbers, times, durations) are
+// returned unchanged.
 func redactAttr(a slog.Attr) slog.Attr {
 	return redactAttrAt(a, 0)
 }
 
 func redactAttrAt(a slog.Attr, depth int) slog.Attr {
+	key := mail.RedactAddresses(a.Key)
 	v := a.Value.Resolve()
 	switch v.Kind() {
 	case slog.KindString:
-		return slog.String(a.Key, mail.RedactAddresses(v.String()))
+		return slog.String(key, mail.RedactAddresses(v.String()))
 	case slog.KindGroup:
 		if depth >= maxGroupDepth {
-			return slog.String(a.Key, tooDeep)
+			return slog.String(key, tooDeep)
 		}
 		group := v.Group()
 		redacted := make([]any, len(group))
 		for i, g := range group {
 			redacted[i] = redactAttrAt(g, depth+1)
 		}
-		return slog.Group(a.Key, redacted...)
+		return slog.Group(key, redacted...)
 	case slog.KindAny:
 		if s, ok := redactAny(v.Any()); ok {
-			return slog.String(a.Key, s)
+			return slog.String(key, s)
 		}
 	}
-	return slog.Attr{Key: a.Key, Value: v}
+	return slog.Attr{Key: key, Value: v}
 }
 
 // redactAny reports whether a value of kind Any must be replaced, and with
-// what string. Errors and Stringers are always replaced with their redacted
-// text. Any other value is rendered the ways slog's handlers render it:
-// TextHandler with MarshalText, as a string for a byte slice, or with %+v;
-// JSONHandler with encoding/json. A failed MarshalText or Marshal counts
-// as the error text a handler would print instead. If any rendering
-// contains an address, the value is replaced with the first such
-// rendering, redacted; otherwise it is left as it is. A value %+v can't
-// print safely (see printSafe) is always replaced: with its redacted JSON,
-// or unrenderable if that fails too. A panic in the value's methods
-// replaces it with unrenderable.
+// what string.
+//
+// Errors and Stringers are always replaced with their redacted text. Any
+// other value is rendered the ways slog's handlers render it: TextHandler
+// with MarshalText, as a string for a byte slice, or with %+v; JSONHandler
+// with encoding/json. A failed MarshalText or Marshal counts as the error
+// text a handler would print instead.
+//
+// %+v and encoding/json are only used if a bounded walk of the value (see
+// checkable) says they finish: %+v follows a map or slice that contains
+// itself until the stack overflows, which no recover catches, and both
+// render a value that shares a map, slice or pointer many times over in
+// time exponential in its depth. A rendering left out can't be checked,
+// and the inner handler may make it, so the value is then always replaced:
+// with the first rendering that could be made, redacted, or with
+// unrenderable if none could.
+//
+// Otherwise, if any rendering contains an address the value is replaced
+// with the first such rendering, redacted, and if none does it is left as
+// it is. A panic in the value's methods replaces it with unrenderable.
 func redactAny(x any) (s string, replace bool) {
 	defer func() {
 		if recover() != nil {
@@ -117,6 +139,7 @@ func redactAny(x any) (s string, replace bool) {
 	}
 
 	var renderings []string
+	complete := true
 	if tm, ok := x.(encoding.TextMarshaler); ok {
 		b, err := tm.MarshalText()
 		if err != nil {
@@ -129,22 +152,20 @@ func redactAny(x any) (s string, replace bool) {
 	if b, ok := byteSlice(x); ok {
 		renderings = append(renderings, string(b))
 	}
-	if !printSafe(x) {
-		// %+v could follow a cycle until the stack overflows, which no
-		// recover catches, and so could the inner handler: don't pass x
-		// on. encoding/json detects cycles and fails instead.
-		b, err := marshalJSON(x)
-		if err != nil {
-			return unrenderable, true
-		}
-		return mail.RedactAddresses(string(b)), true
-	}
-	renderings = append(renderings, fmt.Sprintf("%+v", x))
-	if b, err := marshalJSON(x); err != nil {
-		// JSONHandler prints the error instead.
-		renderings = append(renderings, err.Error())
+	if checkable(x, walkFmt) {
+		renderings = append(renderings, fmt.Sprintf("%+v", x))
 	} else {
-		renderings = append(renderings, string(b))
+		complete = false
+	}
+	if checkable(x, walkJSON) {
+		if b, err := marshalJSON(x); err != nil {
+			// JSONHandler prints the error instead.
+			renderings = append(renderings, err.Error())
+		} else {
+			renderings = append(renderings, string(b))
+		}
+	} else {
+		complete = false
 	}
 
 	for _, r := range renderings {
@@ -152,28 +173,67 @@ func redactAny(x any) (s string, replace bool) {
 			return redacted, true
 		}
 	}
+	if !complete {
+		if len(renderings) == 0 {
+			return unrenderable, true
+		}
+		return mail.RedactAddresses(renderings[0]), true
+	}
 	return "", false
 }
 
-// Bounds on printSafe's walk of a value.
+// marshalJSON encodes x as slog's JSONHandler does: without escaping <, >
+// and &, so an address in angle brackets is matched and redacted whole.
+func marshalJSON(x any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(x); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// Bounds on checkable's walk of a value. A value past them is not rendered
+// the way the walk was checking.
 const (
 	maxWalkDepth = 64
 	maxWalkNodes = 1 << 16
 )
 
-// printSafe reports whether fmt's %+v can print x in bounded time and
-// stack: it walks x as fmt does, following the top-level pointer only,
-// and fails on a map or slice met again inside itself, or past
-// maxWalkDepth levels or maxWalkNodes values.
-func printSafe(x any) bool {
-	w := walker{budget: maxWalkNodes, onPath: map[uintptr]bool{}}
+// walkMode is the renderer a walk follows.
+type walkMode int
+
+const (
+	// walkFmt follows fmt's %+v: the top-level pointer only (fmt prints a
+	// nested pointer as an address), and every struct field.
+	walkFmt walkMode = iota
+	// walkJSON follows encoding/json: every pointer, exported and embedded
+	// struct fields, and not into values with a MarshalJSON or MarshalText
+	// method.
+	walkJSON
+)
+
+// checkable reports whether the renderer mode names can render x in
+// bounded time and stack: it walks x as that renderer does, and fails on a
+// map, slice array or pointer met again inside itself, past maxWalkDepth
+// levels or past maxWalkNodes values, counting a value each time it is
+// reached, as the renderer does.
+func checkable(x any, mode walkMode) bool {
+	w := walker{mode: mode, budget: maxWalkNodes, onPath: map[uintptr]bool{}}
 	return w.walk(reflect.ValueOf(x), 0)
 }
 
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
 type walker struct {
+	mode   walkMode
 	budget int
-	// onPath holds the maps and slice arrays between the root and the
-	// value being walked.
+	// onPath holds the maps, slice arrays and pointers between the root
+	// and the value being walked.
 	onPath map[uintptr]bool
 }
 
@@ -185,17 +245,30 @@ func (w *walker) walk(v reflect.Value, depth int) bool {
 	if w.budget < 0 || depth > maxWalkDepth {
 		return false
 	}
+	if w.mode == walkJSON && (v.Type().Implements(jsonMarshalerType) || v.Type().Implements(textMarshalerType)) {
+		// encoding/json calls the method rather than walking the value.
+		return true
+	}
 	switch v.Kind() {
 	case reflect.Pointer:
-		// fmt prints a nested pointer as an address, without following it.
-		if depth > 0 || v.IsNil() {
+		if v.IsNil() {
 			return true
 		}
-		return w.walk(v.Elem(), depth+1)
+		if w.mode == walkFmt {
+			if depth > 0 {
+				return true
+			}
+			return w.walk(v.Elem(), depth+1)
+		}
+		return w.enter(v.Pointer(), func() bool { return w.walk(v.Elem(), depth+1) })
 	case reflect.Interface:
 		return w.walk(v.Elem(), depth+1)
 	case reflect.Struct:
+		t := v.Type()
 		for i := range v.NumField() {
+			if w.mode == walkJSON && !t.Field(i).IsExported() && !t.Field(i).Anonymous {
+				continue
+			}
 			if !w.walk(v.Field(i), depth+1) {
 				return false
 			}
@@ -242,8 +315,8 @@ func (w *walker) walkElems(v reflect.Value, depth int) bool {
 	return true
 }
 
-// enter walks the map or slice array at p with f, failing if p is already
-// on the path.
+// enter walks the map, slice array or pointer at p with f, failing if p is
+// already on the path.
 func (w *walker) enter(p uintptr, f func() bool) bool {
 	if w.onPath[p] {
 		return false
@@ -253,25 +326,14 @@ func (w *walker) enter(p uintptr, f func() bool) bool {
 	return f()
 }
 
-// scalar reports whether values of type t hold no references fmt follows.
+// scalar reports whether values of type t hold no references a renderer
+// follows.
 func scalar(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Interface, reflect.Pointer, reflect.Struct, reflect.Array, reflect.Slice, reflect.Map:
 		return false
 	}
 	return true
-}
-
-// marshalJSON encodes x as slog's JSONHandler does: without escaping <, >
-// and &, so an address in angle brackets is matched and redacted whole.
-func marshalJSON(x any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(x); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // byteSlice returns x's bytes if its type is a slice of bytes, named or
