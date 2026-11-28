@@ -6,7 +6,7 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 ## Upgrading to v0.3.5
 
-**A security release: upgrade every app.** Nothing in the API, the HTTP contract or the database changes. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).
+**A security release: upgrade every app.** Nothing in the API or the database changes, and the HTTP contract changes in one text: when the store doesn't answer, `GET /ops/storage`'s `error` field is a fixed description instead of the driver's error, which is now in the app's log. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).
 
 ```bash
 go get gorbital.dev@v0.3.5 gorbital.dev/gorbital@v0.3.5   # and each gorbital.dev/modules/... your go.mod lists

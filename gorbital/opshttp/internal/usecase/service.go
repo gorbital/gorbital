@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -52,6 +53,9 @@ type Deps struct {
 	// Storage is the app's file storage (ADR-0075); nil answers 404
 	// storage_off.
 	Storage storage.Store
+	// Logger receives errors the responses describe without detail, such
+	// as a storage driver's; nil discards them.
+	Logger *slog.Logger
 	// Observability reads request minutes and Incidents keeps incidents
 	// (ADR-0064); *observability.Store implements both.
 	Observability ObservabilityStore
@@ -88,6 +92,7 @@ type Service struct {
 	suppressions     SuppressionList
 	rateLimits       RateLimitAdmin
 	storage          storage.Store // file storage (ADR-0075); nil without one
+	logger           *slog.Logger
 
 	observability  ObservabilityStore
 	incidents      IncidentStore
@@ -98,7 +103,12 @@ type Service struct {
 
 // NewService returns a Service.
 func NewService(d Deps) *Service {
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	return &Service{
+		logger:   logger,
 		settings: d.Settings, flags: d.Flags, jobs: d.Jobs, audit: d.Audit, releases: d.Releases, mailer: d.Mailer, mail: d.Mail,
 		signInMethods: d.SignInMethods, system: d.System, retention: d.Retention,
 		testEmailLimiter: d.TestEmailLimiter, suppressions: d.Suppressions, rateLimits: d.RateLimits, storage: d.Storage,

@@ -16,6 +16,11 @@ import (
 // ErrStorageOff reports an app without a store.
 var ErrStorageOff = errors.New("storage isn't configured")
 
+// StorageUnreachable is GET /ops/storage's error when the store doesn't
+// answer its check. It is a fixed description: the driver's own error is
+// logged (OPS-3).
+const StorageUnreachable = "the store didn't answer its check; the app's log has the driver's error"
+
 // StorageStatus is GET /ops/storage.
 type StorageStatus struct {
 	storage.Info
@@ -37,7 +42,11 @@ func (s *Service) StorageStatus(ctx context.Context) (StorageStatus, error) {
 	st := StorageStatus{Info: s.storage.Info(), Status: "ok"}
 	start := time.Now()
 	if err := s.storage.Ping(ctx); err != nil {
-		st.Status, st.Error = "error", err.Error()
+		// A driver's error can carry hosts, request IDs and credentials'
+		// key IDs: the response describes the failure, and the log, which
+		// only the people running the app read, has the driver's words.
+		st.Status, st.Error = "error", StorageUnreachable
+		s.logger.WarnContext(ctx, "storage check failed", "driver", st.Driver, "err", err)
 	}
 	st.PingDuration = time.Since(start)
 	return st, nil
