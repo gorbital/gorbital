@@ -76,8 +76,6 @@ var innerHandlers = []struct {
 // another, so each of redactAny's renderings, and each error a handler
 // prints in a rendering's place, has a case only it catches.
 
-// jsonError fails MarshalJSON with an address in the error, which
-// JSONHandler prints in the value's place.
 // idMarshaler is a json.Marshaler with no String method. json.RawMessage
 // isn't used here: from Go 1.27 it is jsontext.Value, a Stringer, which the
 // handler always logs as its redacted text.
@@ -85,6 +83,8 @@ type idMarshaler struct{}
 
 func (idMarshaler) MarshalJSON() ([]byte, error) { return []byte(`{"id":42}`), nil }
 
+// jsonError fails MarshalJSON with an address in the error, which
+// JSONHandler prints in the value's place.
 type jsonError struct{}
 
 func (jsonError) MarshalJSON() ([]byte, error) {
@@ -433,5 +433,66 @@ func TestRedactingHandlerBoundsSharedValues(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type cycleBehindUnexported struct{ m map[string]any }
+type embeddedDAG struct{ D *dag }
+type outerDAG struct{ embeddedDAG }
+type textDAG struct{ D *dag }
+
+func (textDAG) MarshalText() ([]byte, error) { return []byte("user 42"), nil }
+
+func deepDAG(n int) *dag {
+	d := &dag{}
+	for range n {
+		d = &dag{L: d, R: d}
+	}
+	return d
+}
+
+// TestRedactingHandlerFlagsWhatFmtCantPrint: a map that contains itself
+// behind an unexported field, with no address. JSON renders it as {}; %+v
+// would overflow the stack, so it must not be passed to the handler as is.
+func TestRedactingHandlerFlagsWhatFmtCantPrint(t *testing.T) {
+	m := map[string]any{"id": 42}
+	m["self"] = m
+	for _, inner := range innerHandlers {
+		var out bytes.Buffer
+		slog.New(redactingHandler{inner: inner.new(&out)}).Info("send", "args", cycleBehindUnexported{m: m})
+		if !strings.Contains(out.String(), "{}") || strings.Contains(out.String(), unrenderable) {
+			t.Errorf("%s: logged %s, want its JSON form {}", inner.name, out.String())
+		}
+	}
+}
+
+// TestRedactingHandlerWalksEmbeddedStructs: encoding/json follows the
+// exported fields of an embedded unexported struct, so the JSON walk must
+// too, or a shared-pointer value hidden there is encoded unbounded.
+func TestRedactingHandlerWalksEmbeddedStructs(t *testing.T) {
+	v := outerDAG{embeddedDAG{deepDAG(30)}}
+	for _, inner := range innerHandlers {
+		var out bytes.Buffer
+		done := make(chan struct{})
+		go func() {
+			slog.New(redactingHandler{inner: inner.new(&out)}).Info("send", "args", v)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: logging did not finish in 5s", inner.name)
+		}
+	}
+}
+
+// TestRedactingHandlerStopsAtTextMarshalers: encoding/json calls
+// MarshalText instead of walking the value, so a TextMarshaler holding a
+// large value is checkable and keeps its kind.
+func TestRedactingHandlerStopsAtTextMarshalers(t *testing.T) {
+	var got []slog.Attr
+	slog.New(redactingHandler{inner: recordingHandler{attrs: &got}}).Info("x", "v", textDAG{D: deepDAG(30)})
+	if got[0].Value.Kind() != slog.KindAny {
+		t.Errorf("kind %v, want Any", got[0].Value.Kind())
 	}
 }
