@@ -243,7 +243,10 @@ func (c *tokenCheck) refusalCall(cond ast.Expr) ast.Expr {
 	switch e := ast.Unparen(cond).(type) {
 	case *ast.BinaryExpr:
 		lit, ok := ast.Unparen(e.Y).(*ast.BasicLit)
-		if !ok || lit.Kind != token.INT || !(e.Op == token.NEQ && lit.Value == "1" || e.Op == token.EQL && lit.Value == "0") {
+		if !ok || lit.Kind != token.INT {
+			return nil
+		}
+		if refuses := e.Op == token.NEQ && lit.Value == "1" || e.Op == token.EQL && lit.Value == "0"; !refuses {
 			return nil
 		}
 		if _, returnsInt, ok := c.ctCompare(e.X); ok && returnsInt {
