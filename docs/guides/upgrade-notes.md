@@ -4,6 +4,73 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Unreleased
+
+### Row-level security in an app with a named scope
+
+**Apps created with `orb new --scope <name>` whose tenant isn't `organisation`, such as `--scope merchant`, and that ran `orb add rls`, have no row-level security on their own tables.** The migration `orb add rls` wrote turns it on only for tables with a `NOT NULL org_id`, and those apps keep the tenant in the scope's column (`merchant_id`, the `column` of `gorbital.yaml`'s `scope` block): the `projects` table `orb new` generated, and every table `orb gen module` generated before `orb add rls`, have none, while `gorbital.yaml` and `gorbital.lock` say `rls: true`. Tables generated after `orb add rls` carry their own policy and are fine. Apps with `--scope organisation`, `--tenancy multi` or the v0.1 layout are not affected.
+
+Fix it with a new migration; the one that ran stays as it is.
+
+1. In `db/row_level_security.sql`, replace the `DO` block between `-- +goose StatementBegin` and `-- +goose StatementEnd` with this one, writing your scope's column where it says `merchant_id`. A table with both columns needs both to match. `orb upgrade` makes this change for you when you haven't edited the file.
+
+   ```sql
+   DO $$
+   DECLARE
+       t regclass;
+       tenant text;
+   BEGIN
+       FOR t, tenant IN
+           SELECT c.oid::regclass,
+                  string_agg(format('%I = current_setting(''gorbital.org_id'', true)', a.attname), ' AND ' ORDER BY a.attname)
+           FROM pg_class c
+           JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname IN ('merchant_id', 'org_id') AND a.attnotnull AND NOT a.attisdropped
+           WHERE c.relnamespace = current_schema()::regnamespace
+             AND c.relkind IN ('r', 'p')
+             AND c.relname NOT IN ('org_members', 'org_invitations')
+           GROUP BY c.oid, c.relname
+           ORDER BY c.relname
+       LOOP
+           EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', t);
+           EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', t);
+           EXECUTE format('DROP POLICY IF EXISTS org_isolation ON %s', t);
+           EXECUTE format($policy$
+               CREATE POLICY org_isolation ON %s
+                   USING ((%s) OR current_setting('gorbital.rls_bypass', true) = 'on')
+                   WITH CHECK ((%s) OR current_setting('gorbital.rls_bypass', true) = 'on')
+           $policy$, t, tenant, tenant);
+       END LOOP;
+   END
+   $$;
+   ```
+
+2. Copy the file into a new migration and apply it. It is safe to run on a database that has the policies already: it replaces each `org_isolation` policy with the same one.
+
+   ```bash
+   cp db/row_level_security.sql "db/migrations/$(date -u +%Y%m%d%H%M%S)_row_level_security_scope.sql"
+   go run ./cmd/api migrate
+   ```
+
+3. Check that every tenant table is listed, as the app's database role or any other:
+
+   ```sql
+   SELECT relname FROM pg_class
+   WHERE relrowsecurity AND relforcerowsecurity AND relnamespace = current_schema()::regnamespace
+   ORDER BY relname;
+   ```
+
+Until the app has run the new migration, a query that forgets its tenant filter reaches every tenant's rows; the generated repositories filter by the tenant in every query, so the code `orb gen module` wrote is not affected. An app that hasn't run `orb add rls` yet runs `orb upgrade` first, as `orb add rls` already asks, and gets the corrected file. If you edited `db/row_level_security.sql` and the upgrade's merge left the old `DO` block, `orb add rls` refuses the file and points here.
+
+### The authorizer of an app with a custom scope
+
+**Check `internal/modules/scope/authorizer.go` in apps created with `orb new --scope custom`.** It is the app's only membership check, and the comment in the stub `orb new` wrote listed only some of what `gorbital.ScopeAuthorizer` requires, so an authorizer written from it can be too generous. Make sure it does the three duties the stub left out, as `modules/orgs.Authorize` does:
+
+- **Only actors that can be members get in.** A signed-in user (`actor.KindUser`) is; an anonymous actor, the system and a service actor, such as a job's, are not, even with a member's ID, and get `actor.ErrUnauthenticated`.
+- **An API key gets no more than its scopes.** Turn the role into permissions and pass them through the principal's `Restrict`: `p, _ := auth.PrincipalFrom(ctx)`, then `a.Permissions, a.StepUp = p.Restrict(granted, stepUp)`. Without it, a read-only key acts with everything its owner's role grants.
+- **A permission that needs a second factor answers `actor.ErrStepUpRequired`.** Take the role's permissions from the scope's catalog with `catalog.PermissionsFor([]string{role}, p.MFAVerified)`, and finish with `ctx = actor.With(ctx, a)` and `return ctx, actor.Require(ctx, permission)`, which answers `actor.ErrStepUpRequired` or `actor.ErrForbidden`.
+
+The catalog is `Platform.OrgPermissions`: keep it from a `Platform` hook in the module's `Module()`. The stub's comment also named `actor.WithScope`, which doesn't exist; `actor.With` with the actor's `OrgID` set is what it meant. New `--scope custom` apps get the corrected comment, the catalog in `scope.go`, and tests in `authorizer_test.go` that fail until the authorizer does each duty; copy `TestAuthorizerChecksMembership`, `TestAuthorizerRestrictsAPIKeys` and `TestAuthorizerRequiresTheSecondFactor` from one into your app to check yours.
+
 ## Upgrading to v0.3.5
 
 **A security release: upgrade every app.** Nothing in the API or the database changes, and the HTTP contract changes in one text: when the store doesn't answer, `GET /ops/storage`'s `error` field is a fixed description instead of the driver's error, which is now in the app's log. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).

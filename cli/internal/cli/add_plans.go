@@ -160,6 +160,9 @@ func planAddRLS(ctx context.Context, app appInfo) (genplan.Plan, addRLSPlan, err
 	if err != nil {
 		return genplan.Plan{}, addRLSPlan{}, fmt.Errorf("the app has no %s; restore it from git history or run orb upgrade", recipes.RowLevelSecurityPath)
 	}
+	if err := checkPolicyColumn(appVocabulary(app.dir), policy); err != nil {
+		return genplan.Plan{}, addRLSPlan{}, usageError(err.Error())
+	}
 	manifest, err := root.ReadFile(manifestPath)
 	if err != nil {
 		return genplan.Plan{}, addRLSPlan{}, err

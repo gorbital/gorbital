@@ -11,6 +11,7 @@ import (
 	"gorbital.dev/actor"
 	"gorbital.dev/gorbital"
 	"gorbital.dev/gorbital/gorbitaltest"
+	"gorbital.dev/modules/auth"
 
 	"⟦.Module⟧/db/migrations"
 	"⟦.Module⟧/internal/modules/⟦.Package⟧"
@@ -48,7 +49,8 @@ type members map[string]string
 
 func (m members) AuthorizeScope(ctx context.Context, scopeID, permission string) (context.Context, error) {
 	a, ok := actor.From(ctx)
-	if !ok || a.ID == "" {
+	if !ok || a.ID == "" || a.Kind != actor.KindUser {
+		// Members are signed-in users, not jobs or the system.
 		return ctx, actor.ErrUnauthenticated
 	}
 	role, member := m[scopeID+"/"+a.ID]
@@ -57,11 +59,15 @@ func (m members) AuthorizeScope(ctx context.Context, scopeID, permission string)
 		// IDs can't be probed.
 		return ctx, gorbital.ErrScopeNotFound
 	}
-	if !slices.Contains(grants[role], permission) {
-		return ctx, actor.ErrForbidden
-	}
-	a.OrgID, a.Permissions = scopeID, grants[role]
-	return actor.With(ctx, a), nil
+	// An API key keeps only the role's permissions its scopes include, and
+	// actor.Require refuses the rest. The app's own authorizer takes the
+	// role's permissions from the scope's catalog instead, which also holds
+	// back those of roles that need a second factor.
+	p, _ := auth.PrincipalFrom(ctx)
+	a.OrgID = scopeID
+	a.Permissions, a.StepUp = p.Restrict(grants[role], nil)
+	ctx = actor.With(ctx, a)
+	return ctx, actor.Require(ctx, permission)
 }
 
 // newApp builds the app with the ⟦.PluralHuman⟧ module and a tenancy whose

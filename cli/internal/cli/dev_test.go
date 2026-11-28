@@ -340,23 +340,32 @@ func TestDevPrepareFreshEmptiesTheDatabaseFirst(t *testing.T) {
 }
 
 func TestDevPrepareFreshRefusesARemoteDatabase(t *testing.T) {
-	newDevApp(t, fullManifest, newDevPorts(t).env()+"DATABASE_URL=postgres://app:secret@db.example.com:5432/app\n")
-	d := newDevRunner(&bytes.Buffer{})
-	f := &fakeCommands{noTool: true}
-	f.install(d)
-	d.database, d.fresh = true, true
-	dropped := false
-	d.dropSchema = func(context.Context) error { dropped = true; return nil }
+	for raw, host := range map[string]string{
+		"postgres://app:secret@db.example.com:5432/app": "db.example.com",
+		// The refusal names where pgx would connect, not the URL's host.
+		"postgres://app:secret@localhost:5432/app?host=db.example.com": "db.example.com",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("PGHOST", "")
+			newDevApp(t, fullManifest, newDevPorts(t).env()+"DATABASE_URL="+raw+"\n")
+			d := newDevRunner(&bytes.Buffer{})
+			f := &fakeCommands{noTool: true}
+			f.install(d)
+			d.database, d.fresh = true, true
+			dropped := false
+			d.dropSchema = func(context.Context) error { dropped = true; return nil }
 
-	err := d.prepare(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "db.example.com") || !strings.Contains(err.Error(), "only a local database") {
-		t.Errorf("prepare() = %v, want a refusal naming the host", err)
-	}
-	if dropped || len(f.calls) != 0 {
-		t.Errorf("a remote database was touched: dropped %v, commands %q", dropped, f.calls)
-	}
-	if strings.Contains(err.Error(), "secret") {
-		t.Errorf("the refusal prints the password: %v", err)
+			err := d.prepare(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "points at "+host+",") || !strings.Contains(err.Error(), "only a local database") {
+				t.Errorf("prepare() = %v, want a refusal naming %s", err, host)
+			}
+			if dropped || len(f.calls) != 0 {
+				t.Errorf("a remote database was touched: dropped %v, commands %q", dropped, f.calls)
+			}
+			if err != nil && strings.Contains(err.Error(), "secret") {
+				t.Errorf("the refusal prints the password: %v", err)
+			}
+		})
 	}
 }
 
@@ -368,23 +377,64 @@ func TestDevFreshNeedsADatabase(t *testing.T) {
 	}
 }
 
+// TestLocalDatabase checks the interlock in front of orb dev --fresh and the
+// Dev Portal's reset, which drop the public schema: it decides from where
+// pgx would connect, so a host query parameter, PGHOST, a service file or a
+// second host can't send the drop to another machine behind a URL whose
+// text says localhost.
 func TestLocalDatabase(t *testing.T) {
-	for raw, want := range map[string]bool{
-		"postgres://app:app@localhost:5432/app":               true,
-		"postgres://app:app@LOCALHOST/app":                    true,
-		"postgresql://app@127.0.0.1:5433/app?sslmode=disable": true,
-		"postgres://app@[::1]:5432/app":                       true,
-		"postgres:///app":                                     true,
-		"postgres:///app?host=/var/run/postgresql":            true,
-		"postgres:///app?host=db.example.com":                 false,
-		"postgres://app@db.example.com/app":                   false,
-		"postgres://app@10.0.0.5/app":                         false,
-		"postgres://app@postgres:5432/app":                    false,
-		"mysql://app@localhost/app":                           false,
-		"":                                                    false,
+	services := filepath.Join(t.TempDir(), "pg_service.conf")
+	if err := os.WriteFile(services, []byte("[remote]\nhost=db.example.com\n\n[local]\nhost=127.0.0.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		raw  string
+		env  map[string]string
+		want bool
+	}{
+		{raw: "postgres://app:app@localhost:5432/app", want: true},
+		{raw: "postgres://app:app@LOCALHOST/app", want: true},
+		{raw: "postgresql://app@127.0.0.1:5433/app?sslmode=disable", want: true},
+		{raw: "postgres://app@[::1]:5432/app", want: true},
+		{raw: "postgres:///app", want: true},
+		{raw: "postgres:///app?host=/var/run/postgresql", want: true},
+		{raw: "postgres:///app?host=db.example.com", want: false},
+		{raw: "postgres://app@db.example.com/app", want: false},
+		{raw: "postgres://app@10.0.0.5/app", want: false},
+		{raw: "postgres://app@postgres:5432/app", want: false},
+		{raw: "mysql://app@localhost/app", want: false},
+		{raw: "host=localhost dbname=app", want: false},
+		{raw: "", want: false},
+		{raw: "postgres://app@localhost:5432/app?sslmode=bogus", want: false},
+
+		// The URL's text says localhost; pgx connects elsewhere.
+		{raw: "postgres://u@localhost:5432/app?host=db.prod.example.com", want: false},
+		{raw: "postgres://u@127.0.0.1/app?host=localhost,db.prod.example.com", want: false},
+		{raw: "postgres:///app", env: map[string]string{"PGHOST": "remote.example.com"}, want: false},
+		{raw: "postgres:///app", env: map[string]string{"PGHOST": "localhost,remote.example.com"}, want: false},
+		{raw: "postgres:///app?service=remote", env: map[string]string{"PGSERVICEFILE": services}, want: false},
+
+		// Every host is local, however it is given.
+		{raw: "postgres:///app", env: map[string]string{"PGHOST": "/tmp"}, want: true},
+		{raw: "postgres:///app", env: map[string]string{"PGHOST": "127.0.0.1"}, want: true},
+		{raw: "postgres://u@localhost/app", env: map[string]string{"PGHOST": "remote.example.com"}, want: true},
+		{raw: "postgres:///app?service=local", env: map[string]string{"PGSERVICEFILE": services}, want: true},
+		{raw: "postgres://u@localhost:5432,127.0.0.1:5433,[::1]/app", want: true},
+		{raw: "postgres:///app?host=localhost,/var/run/postgresql", want: true},
+
+		// Multiple hosts: one remote host anywhere in the list is enough.
+		{raw: "postgres://u@localhost,db.example.com/app", want: false},
+		{raw: "postgres://u@db.example.com,localhost/app", want: false},
+		{raw: "postgres://u@localhost:5432,10.0.0.5:5432/app?target_session_attrs=read-write", want: false},
 	} {
-		if got := localDatabase(raw); got != want {
-			t.Errorf("localDatabase(%q) = %v, want %v", raw, got, want)
-		}
+		t.Run(tt.raw, func(t *testing.T) {
+			// What the machine running the test has set must not decide.
+			for _, name := range []string{"PGHOST", "PGPORT", "PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGTARGETSESSIONATTRS"} {
+				t.Setenv(name, tt.env[name])
+			}
+			if got := localDatabase(tt.raw); got != tt.want {
+				t.Errorf("localDatabase(%q) with %v = %v, want %v", tt.raw, tt.env, got, tt.want)
+			}
+		})
 	}
 }

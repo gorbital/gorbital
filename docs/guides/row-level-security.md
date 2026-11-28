@@ -32,7 +32,7 @@ Only one path in the library bypasses the policies: `postgres.Migrate`, for migr
 
 2. **Policies read it**
 
-   `orb add rls` copies `db/row_level_security.sql` into a new migration. For every table with a `NOT NULL org_id` column (memberships and invitations aside, see below) it turns row-level security on, forces it so the table's owner is limited too, and adds one policy:
+   `orb add rls` copies `db/row_level_security.sql` into a new migration. For every table with a `NOT NULL org_id` column (memberships and invitations aside, see below) it turns row-level security on, forces it so the table's owner is limited too, and adds one policy. In an app with a named scope, such as `orb new --scope merchant`, it does the same for every table with a `NOT NULL` column of the scope's own, `merchant_id`, which the app's modules hold the tenant in, and that table's policy compares `merchant_id` instead; the setting is `gorbital.org_id` either way:
 
    ```sql
    CREATE POLICY org_isolation ON projects

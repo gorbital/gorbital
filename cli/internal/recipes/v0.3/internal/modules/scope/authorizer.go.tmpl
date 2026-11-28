@@ -13,21 +13,51 @@ import (
 // This file is yours from the moment it landed. orb generated it once and
 // will not write it again, and orb upgrade never touches it.
 //
-// The tables are in db/migrations/⟦.Profile.ScopeMigration⟧: ⟦.Profile.ScopeTable⟧ and
-// ⟦.Profile.ScopeMembersTable⟧, with one role per member. A finished
-// implementation reads the member's role for scopeID, and
+// It is the only membership check this app has: guard.Scope asks it on
+// every /v1/⟦.Profile.Vocabulary.Segment⟧/{⟦.Profile.Vocabulary.PathParam⟧}/… request and does what it says. The
+// tables are in db/migrations/⟦.Profile.ScopeMigration⟧: ⟦.Profile.ScopeTable⟧ and
+// ⟦.Profile.ScopeMembersTable⟧, with one role per member. A finished implementation
+// does what gorbital.ScopeAuthorizer requires, in this order:
 //
-//   - returns [gorbital.ErrScopeNotFound] when scopeID is not ⟦.Profile.Vocabulary.A⟧
-//     ⟦.Profile.Vocabulary.Name⟧ the actor is a member of — one that doesn't exist, is
-//     deleted, or exists without them — so IDs can't be probed;
-//   - returns actor.ErrUnauthenticated without an actor at all;
-//   - returns actor.ErrForbidden when their role doesn't grant permission;
-//   - otherwise returns a context whose actor acts in the ⟦.Profile.Vocabulary.Name⟧:
-//     actor.WithScope(ctx, scopeID, permissions of the role).
+//  1. Reads the actor with actor.From(ctx) and the request's principal
+//     with auth.PrincipalFrom(ctx) (gorbital.dev/modules/auth). Only a
+//     signed-in user, an actor of kind actor.KindUser, is a member of
+//     ⟦.Profile.Vocabulary.A⟧ ⟦.Profile.Vocabulary.Name⟧ here: no actor, an anonymous one, the system, and a
+//     service actor such as a job's, even one with a member's ID, get
+//     actor.ErrUnauthenticated. (A service account's API key is a service
+//     actor whose principal names it in ServiceAccountID; let it in only if
+//     your tables give service accounts a membership.)
+//  2. Reads the member's role for scopeID, and returns
+//     gorbital.ErrScopeNotFound when scopeID is not ⟦.Profile.Vocabulary.A⟧ ⟦.Profile.Vocabulary.Name⟧ the
+//     actor is a member of — one that doesn't exist, is deleted, or exists
+//     without them — so IDs can't be probed.
+//  3. Turns the role into permissions with the scope's catalog, which
+//     holds what every module grants each role (ScopeRoles in its
+//     module.go) and which roles need a second factor:
+//     granted, stepUp := t.catalog.PermissionsFor([]string{role}, p.MFAVerified)
+//  4. Limits them by the API key's scopes when an API key, not a session,
+//     authenticated the request; a key never gets the permissions that
+//     need a second factor:
+//     a.Permissions, a.StepUp = p.Restrict(granted, stepUp)
+//     Skip it and a read-only key acts with everything its owner's role
+//     grants.
+//  5. Returns a context whose actor acts in the ⟦.Profile.Vocabulary.Name⟧, checked against
+//     the permission the route asks for:
+//     a.OrgID = scopeID
+//     ctx = actor.With(ctx, a)
+//     return ctx, actor.Require(ctx, permission)
+//     actor.Require returns actor.ErrStepUpRequired when the role grants
+//     permission only to a session verified with a second factor, so the
+//     client can ask for one, and actor.ErrForbidden when it doesn't grant
+//     it at all.
+//
+// Any other error is a failure, which guard.Scope answers with 500.
+// gorbital.dev/modules/orgs.Authorize is the same rule for organisations.
 //
 // While it returns gorbital.ErrNotImplemented every
 // /v1/⟦.Profile.Vocabulary.Segment⟧/{⟦.Profile.Vocabulary.PathParam⟧}/… route refuses, authorizer_test.go fails,
-// and orb doctor names this module.
+// and orb doctor names this module. authorizer_test.go checks each duty
+// above, so it goes green once all of them are done.
 func (t *Tenants) AuthorizeScope(ctx context.Context, scopeID, permission string) (context.Context, error) {
 	return ctx, gorbital.ErrNotImplemented // decide: who is a member of this ⟦.Profile.Vocabulary.Name⟧, and what does their role grant?
 }

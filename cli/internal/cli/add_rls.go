@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -19,11 +20,12 @@ const addRLSUsage = `Usage: orb add rls [flags]
 
 Turns on row-level security in a multi-tenant app (ADR-0061): a migration
 forces it on every table with a NOT NULL org_id column (organisation
-memberships and invitations aside), with a policy that limits each database
-connection to the organisation of its request. The app already sets that
-organisation on every connection, so no code changes. Tables you add later
-get the policy from orb gen module --org (orb gen resource --scope org in an
-app on the v0.1 layout).
+memberships and invitations aside), or the app's own tenant column, such as
+merchant_id, in an app with a named scope, with a policy that limits each
+database connection to the organisation of its request. The app already
+sets that organisation on every connection, so no code changes. Tables you
+add later get the policy from orb gen module --scope tenant (orb gen
+resource --scope org in an app on the v0.1 layout).
 
 The app's database role must not be a superuser or have BYPASSRLS, or
 PostgreSQL applies no policy to it; the app warns at startup and orb doctor
@@ -100,6 +102,9 @@ func runAddRLS(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	} else if err != nil {
 		return err
 	}
+	if err := checkPolicyColumn(appVocabulary(app.dir), policy); err != nil {
+		return err
+	}
 	manifest, err := root.ReadFile(manifestPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", manifestPath, err)
@@ -166,4 +171,19 @@ migration. Code that must work across organisations, such as a maintenance
 job, uses postgres.WithoutRowLevelSecurity with a reason; migrations already do.
 `, migrateCommand(app.dir))
 	return nil
+}
+
+// checkPolicyColumn refuses a db/row_level_security.sql that picks its
+// tables by org_id alone in an app whose tenant column is another one, such
+// as merchant_id. orb up to v0.3.5 wrote that file into every app with a
+// named scope; as a migration it leaves the app's own tenant tables, the
+// one orb new generated included, without row-level security while
+// gorbital.yaml records it as on.
+func checkPolicyColumn(v recipes.Vocabulary, policy []byte) error {
+	if v.Column == "org_id" || bytes.Contains(policy, []byte("'"+v.Column+"'")) {
+		return nil
+	}
+	return fmt.Errorf("%s turns row-level security on only for tables with an org_id column, but this app's %s tables hold the %s in %s, so they would be left without it: "+
+		"run orb upgrade to update the file, or change it as docs/guides/upgrade-notes.md describes, then run orb add rls again",
+		recipes.RowLevelSecurityPath, v.Name, v.Name, v.Column)
 }

@@ -1,3 +1,4 @@
+⟦- if .Profile.Vocabulary.IsOrganisations -⟧
 -- Row-level security (ADR-0061): a fifth isolation layer for organisation
 -- data, on top of guard.OrgMember, org-scoped repositories, composite keys
 -- and the cross-organisation tests. orb add rls copies this file into
@@ -9,6 +10,22 @@
 -- (gorbital.org_id, set by modules/postgres from the request's organisation),
 -- unless code bypassed the policies for a system path (gorbital.rls_bypass).
 -- Tables created later get the policy from orb gen module --org, or by hand.
+⟦- else -⟧
+-- Row-level security (ADR-0061): a fifth isolation layer for ⟦.Profile.Vocabulary.Name⟧
+-- data, on top of ⟦.Profile.Vocabulary.Guard⟧, ⟦.Profile.Vocabulary.Name⟧-scoped repositories, composite keys
+-- and the cross-⟦.Profile.Vocabulary.Name⟧ tests. orb add rls copies this file into
+-- db/migrations under a new version; until then nothing here is applied.
+--
+-- Every table in the schema with a NOT NULL ⟦.Profile.Vocabulary.Column⟧ column (this app's
+-- modules) or a NOT NULL org_id column (the ⟦.Profile.Vocabulary.Plural⟧ module's own tables,
+-- which keep the organisation names) gets row-level security, forced so the
+-- table's owner is limited too, and one policy: a connection sees and
+-- writes only rows of the ⟦.Profile.Vocabulary.Name⟧ it carries (gorbital.org_id, set by
+-- modules/postgres from the request's ⟦.Profile.Vocabulary.Name⟧), unless code bypassed
+-- the policies for a system path (gorbital.rls_bypass). A table with both
+-- columns needs both to match. Tables created later get the policy from
+-- orb gen module --scope tenant, or by hand.
+⟦- end⟧
 --
 -- Left out, on purpose:
 --   org_members      decides which organisation a request may act in, so it
@@ -27,6 +44,7 @@
 
 -- +goose Up
 -- +goose StatementBegin
+⟦- if .Profile.Vocabulary.IsOrganisations⟧
 DO $$
 DECLARE
     t regclass;
@@ -51,4 +69,33 @@ BEGIN
     END LOOP;
 END
 $$;
+⟦- else⟧
+DO $$
+DECLARE
+    t regclass;
+    tenant text;
+BEGIN
+    FOR t, tenant IN
+        SELECT c.oid::regclass,
+               string_agg(format('%I = current_setting(''gorbital.org_id'', true)', a.attname), ' AND ' ORDER BY a.attname)
+        FROM pg_class c
+        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname IN ('⟦.Profile.Vocabulary.Column⟧', 'org_id') AND a.attnotnull AND NOT a.attisdropped
+        WHERE c.relnamespace = current_schema()::regnamespace
+          AND c.relkind IN ('r', 'p')
+          AND c.relname NOT IN ('org_members', 'org_invitations')
+        GROUP BY c.oid, c.relname
+        ORDER BY c.relname
+    LOOP
+        EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS org_isolation ON %s', t);
+        EXECUTE format($policy$
+            CREATE POLICY org_isolation ON %s
+                USING ((%s) OR current_setting('gorbital.rls_bypass', true) = 'on')
+                WITH CHECK ((%s) OR current_setting('gorbital.rls_bypass', true) = 'on')
+        $policy$, t, tenant, tenant);
+    END LOOP;
+END
+$$;
+⟦- end⟧
 -- +goose StatementEnd

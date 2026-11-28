@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/term"
 
 	"gorbital.dev/cli/internal/devmail"
@@ -1169,7 +1170,8 @@ func (d *devRunner) emptyDatabase(ctx context.Context) error {
 		return err
 	}
 	if raw := envValue(env, "DATABASE_URL", ""); !localDatabase(raw) {
-		return fmt.Errorf("DATABASE_URL points at %s, which isn't on this machine: only a local database is reset", cmp.Or(databaseHost(raw), "an unreadable address"))
+		host, _ := remoteDatabaseHost(raw)
+		return fmt.Errorf("DATABASE_URL points at %s, which isn't on this machine: only a local database is reset", cmp.Or(host, "an unreadable address"))
 	}
 	if d.dropSchema != nil {
 		return d.dropSchema(ctx)
@@ -1177,18 +1179,51 @@ func (d *devRunner) emptyDatabase(ctx context.Context) error {
 	return d.dropPublicSchema(ctx)
 }
 
-// localDatabase reports whether a DATABASE_URL names a server on this
-// machine: a loopback address, localhost, or a Unix socket.
+// localDatabase reports whether a DATABASE_URL names only servers on this
+// machine: loopback addresses, localhost, or Unix sockets.
+//
+// It decides from the configuration pgx connects with, not from the URL's
+// text, because the text isn't where pgx connects: a host query parameter
+// overrides the URL's host (postgres://u@localhost/app?host=db.example.com
+// connects to db.example.com), a URL without a host takes PGHOST or a
+// service file's, and a list of hosts falls back from one to the next. Every
+// host pgx may try has to be local.
 func localDatabase(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		return false
+	_, ok := remoteDatabaseHost(raw)
+	return ok
+}
+
+// remoteDatabaseHost returns the first host in a DATABASE_URL that isn't on
+// this machine, and false; or "" and true when every host pgx may connect
+// to is. A URL that isn't postgres:// or that pgx can't parse is not local.
+func remoteDatabaseHost(raw string) (string, bool) {
+	if !strings.HasPrefix(raw, "postgres://") && !strings.HasPrefix(raw, "postgresql://") {
+		// pgx reads anything else as keyword=value settings, and an empty
+		// string as the environment's.
+		return "", false
 	}
-	host := u.Hostname()
-	if host == "" {
-		// No host is a Unix socket, unless the query names a remote one.
-		host = u.Query().Get("host")
-		return host == "" || strings.HasPrefix(host, "/") || localDatabase("postgres://"+host)
+	cfg, err := pgconn.ParseConfig(raw)
+	if err != nil {
+		return "", false
+	}
+	hosts := []string{cfg.Host}
+	for _, f := range cfg.Fallbacks {
+		hosts = append(hosts, f.Host)
+	}
+	for _, host := range hosts {
+		if !localHost(host) {
+			return host, false
+		}
+	}
+	return "", true
+}
+
+// localHost reports whether pgx reaches host on this machine: over a Unix
+// socket, which is how pgx itself tells a socket directory from a host
+// name, or over TCP to localhost or a loopback address.
+func localHost(host string) bool {
+	if network, _ := pgconn.NetworkAddress(host, 5432); network == "unix" {
+		return true
 	}
 	if strings.EqualFold(host, "localhost") {
 		return true
