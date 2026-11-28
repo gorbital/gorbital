@@ -23,7 +23,7 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 	return authlib.Middleware(svc, opts...)
 ```
 
-After the change, keys created before stay in `auth_api_keys`, unusable. To revoke them, serve `MethodAPIKeys` again until they are revoked through the API, or revoke them in the database, which records no audit event: `UPDATE auth_api_keys SET revoked_at = now(), revoked_reason = 'revoked_by_admin' WHERE revoked_at IS NULL;`. Before you leave `MethodTOTP` out of an app that has served it, read [configuring sign-in](configuring-sign-in.md#options-that-were-planned-and-dropped): accounts that enrolled an authenticator app can't sign in without it.
+After the change, keys created before stay in `auth_api_keys`, unusable. Revoke them in the database, which records no audit event: `UPDATE auth_api_keys SET revoked_at = now(), revoked_reason = 'revoked_by_admin' WHERE revoked_at IS NULL;` This revokes every key in the table, including those of another app on the same database that still serves the method; narrow the `WHERE` clause if one does. Serving `MethodAPIKeys` again to revoke them through the API works too, but every unexpired key works again for as long as the method is served. Before you leave `MethodTOTP` out of an app that has served it, read [configuring sign-in](configuring-sign-in.md#options-that-were-planned-and-dropped): accounts that enrolled an authenticator app can't sign in without it.
 
 ## Upgrading to v0.3.5
 

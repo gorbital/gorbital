@@ -348,10 +348,11 @@ func TestDisabledAPIKeysRefuseExistingKeys(t *testing.T) {
 		t.Fatalf("create service account = %d %s", account.code, account.body)
 	}
 	serviceKey, serviceKeyID := createKey(t, h, "/ops/service-accounts/"+accountID+"/keys", fmt.Sprintf(`{"name":"sync","expires_at":%q}`, expires), admin)
-	unknown := userKey[:len(userKey)-1] + "a"
-	if unknown == userKey {
-		unknown = userKey[:len(userKey)-1] + "b"
+	wrongSecret := userKey[:len(userKey)-1] + "a"
+	if wrongSecret == userKey {
+		wrongSecret = userKey[:len(userKey)-1] + "b"
 	}
+	unknown, _, _ := authlib.NewAPIKey()
 
 	basic := buildAppWith(t, testConfig(t, map[string]string{"DATABASE_URL": url}), New(Methods(MethodPassword, MethodOperators))).Handler()
 	refused := func(when string) {
@@ -359,7 +360,8 @@ func TestDisabledAPIKeysRefuseExistingKeys(t *testing.T) {
 		for _, req := range []struct{ name, path, key string }{
 			{"a user's key", signedInEndpoint, userKey},
 			{"a service account's key", "/ops/auth/users", serviceKey},
-			{"an unknown key", signedInEndpoint, unknown},
+			{"the user's key with a wrong secret", signedInEndpoint, wrongSecret},
+			{"a key that was never issued", signedInEndpoint, unknown},
 		} {
 			if r := do(t, basic, "GET", req.path, "", "Authorization", "Bearer "+req.key); r.code != http.StatusUnauthorized {
 				t.Errorf("%s: GET %s with %s in an app without API keys = %d %s, want 401", when, req.path, req.name, r.code, r.body)
