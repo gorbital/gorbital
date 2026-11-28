@@ -19,6 +19,8 @@ handler := idp.Middleware(logger)(mux)
 
 Keys are fetched when the authenticator is created, cached as long as the provider's Cache-Control allows (between 5 minutes and 24 hours), and fetched again when a token names a key the cache doesn't have, at most once every 30 seconds. Nothing runs in the background.
 
+The audience is the only thing that separates token types: "typ", "token\_use" and "azp" are never read, so where an ID token and an access token share an audience, as when [Config.Audiences](#Config.Audiences) is the OAuth client ID, both are accepted. Refuse the one you don't want in [Config.ActorFrom](#Config.ActorFrom).
+
 Stability: experimental until v0.2.0 (ADR-0015, ADR-0085).
 
 ## When to use
@@ -465,7 +467,11 @@ type Config struct {
 	// issues for other apps are refused. Required.
 	Audiences []string
 	// AudienceClaim is the claim holding the audience. Default: "aud".
-	// Cognito access tokens carry "client_id" instead.
+	// Cognito access tokens carry "client_id" instead. Another claim
+	// replaces "aud" rather than adding to it: the registered "aud" claim is
+	// then not checked at all, so a token the provider issued for another
+	// API is accepted when its AudienceClaim matches. Check "aud" in
+	// ActorFrom when the provider sets both.
 	AudienceClaim string
 	// JWKSURL is where the provider publishes its public keys: https, or
 	// http on a loopback address for a provider running locally. Required

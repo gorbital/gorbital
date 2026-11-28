@@ -291,7 +291,7 @@ Only public signing keys are used: RSA of at least 2048 bits, ECDSA and Ed25519,
 
 Outside HTTP middleware, such as for a WebSocket's first message, call `idp.Verify(ctx, token)`.
 
-**What it doesn't do.** It doesn't sign users in, refresh tokens or revoke them: a token stays valid until `exp`, so keep access tokens short-lived at the provider. It doesn't know about gorbital sessions: `guard.RecentReauth` needs an `auth.Principal` and refuses JWT callers. It doesn't tell ID tokens from access tokens unless their audiences differ or `ActorFrom` checks a claim such as Cognito's `token_use`.
+**What it doesn't do.** It doesn't sign users in, refresh tokens or revoke them: a token stays valid until `exp`, so keep access tokens short-lived at the provider. It doesn't know about gorbital sessions: `guard.RecentReauth` needs an `auth.Principal` and refuses JWT callers. It doesn't tell ID tokens from access tokens unless their audiences differ or `ActorFrom` checks a claim such as Cognito's `token_use`: `typ`, `token_use` and `azp` are never read, and when `Audiences` is the OAuth client ID, as it is for Cognito, Firebase and Google ID tokens, the audience doesn't separate them either. A non-default `AudienceClaim` replaces the `aud` check rather than adding to it, so `aud` is then unchecked; check it in `ActorFrom` if your provider sets both.
 
 ## Error codes
 

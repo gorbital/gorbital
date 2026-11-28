@@ -78,6 +78,7 @@ func serviceDeps(d gorbital.Deps, p *gorbital.Platform, o options) (opsusecase.D
 		Suppressions: suppressions,
 		// File storage for /ops/storage (ADR-0075).
 		Storage: d.Storage,
+		Logger:  d.Logger,
 		// Live observability and incidents (ADR-0064).
 		Observability:  observabilityStore,
 		Incidents:      observabilityStore,
