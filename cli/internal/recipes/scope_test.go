@@ -197,6 +197,30 @@ func TestCustomShipsARedTest(t *testing.T) {
 			t.Errorf("%s doesn't call %s", files[i].Path, call)
 		}
 	}
+
+	// A delete decides on the row it locked, in the transaction that
+	// deletes it, so a policy that depends on the record's state can't be
+	// raced between the answer and the delete.
+	del := moduleFile(t, files, d.Dir()+"/usecase/delete_"+d.Snake+".go")
+	for _, want := range []string{"s.store.InTx(ctx, func(tx Store) error {", "tx.Select" + d.Ident + "(ctx, id, true)", "tx.Delete" + d.Ident + "(ctx, id)"} {
+		if !strings.Contains(del, want) {
+			t.Errorf("the delete use case has no %s:\n%s", want, del)
+		}
+	}
+	if strings.Contains(del, "s.store.Delete") || strings.Contains(del, "s.store.Select") {
+		t.Errorf("the delete use case reads or deletes outside its transaction:\n%s", del)
+	}
+	// An update asks about the record as it is and as it will be, so a
+	// caller can't move a record to where they couldn't have created it.
+	update := moduleFile(t, files, d.Dir()+"/usecase/update_"+d.Snake+".go")
+	for _, want := range []string{"s.policy.CanWrite(ctx, current)", "s.policy.CanWrite(ctx, next)"} {
+		if !strings.Contains(update, want) {
+			t.Errorf("the update use case doesn't call %s:\n%s", want, update)
+		}
+	}
+	if asked, stored := strings.Index(update, "s.policy.CanWrite(ctx, next)"), strings.Index(update, "tx.Update"+d.Ident+"(ctx, next)"); asked < 0 || stored < 0 || asked > stored {
+		t.Errorf("the update use case stores the record before asking the policy about it:\n%s", update)
+	}
 }
 
 // TestPublicReadsAreOpenAndWritesAreNot checks the two halves of --scope
@@ -225,6 +249,25 @@ func TestPublicReadsAreOpenAndWritesAreNot(t *testing.T) {
 	for _, forbidden := range []string{"owner_id", "org_id", "created_by"} {
 		if strings.Contains(migration, forbidden) {
 			t.Errorf("a public record has no %s column:\n%s", forbidden, migration)
+		}
+	}
+
+	// No role holds the write permission until the app names one: a public
+	// record has no owner, so the user role, which every account holds
+	// without a grant, would let anyone who signs up change or delete
+	// every record (ADR-0091 §4).
+	module := moduleFile(t, files, d.Dir()+"/module.go")
+	_, write, _ := strings.Cut(module, "{Name: usecase.PermWrite,")
+	write, _, _ = strings.Cut(write, "\n")
+	if !strings.Contains(write, "Roles: nil}") {
+		t.Errorf("the write permission is held by a role by default; it must be held by none:\n%s", write)
+	}
+	// The generated test signs up a real account, whose permissions come
+	// from its roles, and expects every write refused.
+	test := moduleFile(t, files, d.Dir()+"/"+d.Package+"_test.go")
+	for _, want := range []string{"NeedAGrantToWrite", "app.SignUp(t,", "authhttp.New()", `gorbital.Grants("user",`} {
+		if !strings.Contains(test, want) {
+			t.Errorf("%s_test.go has no %s", d.Package, want)
 		}
 	}
 }

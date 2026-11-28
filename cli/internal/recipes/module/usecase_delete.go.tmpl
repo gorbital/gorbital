@@ -16,16 +16,21 @@ func (s *Service) Delete⟦.Ident⟧(ctx context.Context, id string) error {
 ⟦- else if .Custom⟧
 // Delete⟦.Ident⟧ removes one ⟦.Human⟧ when the policy lets the caller change
 // it. It reads the ⟦.Human⟧ first, because the policy decides on the record
-// and not on its ID.
+// and not on its ID, and it does so in one transaction with the row
+// locked, so the ⟦.Human⟧ can't change between the policy's answer and the
+// delete.
 func (s *Service) Delete⟦.Ident⟧(ctx context.Context, id string) error {
-	⟦.Var⟧, err := s.store.Select⟦.Ident⟧(ctx, id, false)
+	err := s.store.InTx(ctx, func(tx Store) error {
+		⟦.Var⟧, err := tx.Select⟦.Ident⟧(ctx, id, true)
+		if err != nil {
+			return err
+		}
+		if err := s.policy.CanWrite(ctx, ⟦.Var⟧); err != nil {
+			return err
+		}
+		return tx.Delete⟦.Ident⟧(ctx, id)
+	})
 	if err != nil {
-		return storeError("delete", err)
-	}
-	if err := s.policy.CanWrite(ctx, ⟦.Var⟧); err != nil {
-		return storeError("delete", err)
-	}
-	if err := s.store.Delete⟦.Ident⟧(ctx, id); err != nil {
 ⟦- else⟧
 // Delete⟦.Ident⟧ removes one of the signed-in user's ⟦.PluralHuman⟧.
 func (s *Service) Delete⟦.Ident⟧(ctx context.Context, id string) error {

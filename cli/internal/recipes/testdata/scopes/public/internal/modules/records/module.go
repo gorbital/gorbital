@@ -30,9 +30,16 @@ func Module() gorbital.Module {
 			{Err: domain.ErrRecordVersionConflict, Status: http.StatusConflict, Code: "record_version_conflict", Detail: "the record changed since you read it; get it again and retry"},
 		},
 		// Reading needs no permission, because reading needs no sign-in.
-		// Writing does: a public record is published by somebody.
+		// Writing does: a public record is published by somebody, and
+		// changing or deleting one changes it for everybody, since no
+		// record has an owner. So no role holds the permission until you
+		// name one: never "user", which every signed-in account holds
+		// without a grant. Name the role that publishes, such as
+		// "platform_admin" or one of your own like "editor", in Roles, and
+		// give an account that role with
+		// go run ./cmd/api grant-role <email> <role>.
 		Permissions: []gorbital.Permission{
-			{Name: usecase.PermWrite, Description: "Create, change and delete records", Roles: []string{"user"}},
+			{Name: usecase.PermWrite, Description: "Create, change and delete records", Roles: nil},
 		},
 		Routes: func(r *gorbital.Router, d gorbital.Deps) {
 			// d is zero while the OpenAPI document is exported: the service

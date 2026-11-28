@@ -34,8 +34,11 @@ func (p Policy) CanRead(ctx context.Context, record domain.Record) error {
 }
 
 // CanWrite reports whether the actor in ctx may create, update or delete
-// it. On an update it is asked about the record as it is now, inside the
-// transaction that locked it.
+// it. On a create it is asked about the new record. On an update it is
+// asked twice, inside the transaction that locked the row: about the
+// record as it is now, and as the update would leave it. On a delete it
+// is asked about the record as it is now, inside the transaction that
+// locked the row and then deletes it.
 func (p Policy) CanWrite(ctx context.Context, record domain.Record) error {
 	return gorbital.ErrNotImplemented // decide: who may change one, and in which states?
 }

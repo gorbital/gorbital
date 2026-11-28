@@ -13,7 +13,7 @@ orb gen module Order     reference:string     --scope custom
 |---|---|---|---|---|
 | `user` | the signed-in user's | `guard.Permission` | `guard.Permission` | `owner_id` |
 | `tenant` | the tenant's, reached through a role | `guard.Scope` | `guard.Scope` | the tenant column, plus `created_by` |
-| `public` | everyone's to read | `guard.Public()` | `guard.Permission` | none |
+| `public` | everyone's to read | `guard.Public()` | `guard.Permission`, held by no role until the app grants it | none |
 | `custom` | whatever `policy.go` says | `Policy.CanRead` behind `guard.Permission` | `Policy.CanWrite` | none the generator chooses |
 
 The default is `tenant` in an app with a tenancy and `user` otherwise — what the command has always generated. `org` is the old name of `tenant` and is accepted for all of v0.x, so existing scripts keep working; `--org` is the old name of `--scope tenant`. Each generated module records its scope in `gorbital.yaml`, which is how `orb routes` and `orb doctor` read the rule back:
@@ -54,7 +54,19 @@ Reads are `guard.Public()` and serve callers who are not signed in. Writes are n
 // catalogue's owner would not publish.
 ```
 
-The generated test posts unauthenticated and expects 401, reads unauthenticated and expects 200.
+**No role holds the write permission until the app names one.** A public record has no owner, so update and delete act on any record by its ID, and a write changes the record for everybody. The `user` role is held by every signed-in account without a grant, and with open registration, the default, that is anyone who signs up: a write permission given to `user` would let them change or delete every record. So the generated `module.go` declares it with `Roles: nil`, and the summary `orb gen module` prints says so. Decide who publishes, name that role in `Roles` — `platform_admin`, or a role of your own, which `gorbital.New` declares when a module names it — and give accounts the role:
+
+```go
+{Name: usecase.PermWrite, Description: "Create, change and delete catalogues", Roles: []string{"editor"}},
+```
+
+```bash
+go run ./cmd/api grant-role ahmed@example.com editor
+```
+
+`platform_admin` holds only what modules grant it, like any other role; nothing holds every permission implicitly, and in an app with sign-in the role requires a second factor.
+
+The generated test posts unauthenticated and expects 401, reads unauthenticated and expects 200, and signs up a real account, whose permissions come from its roles as in production, and expects 403 on create, update and delete with the record unchanged.
 
 ## `custom`
 
@@ -68,6 +80,14 @@ func (p Policy) CanRead(ctx context.Context, order domain.Order) error {
 ```
 
 `CanWrite` and `Filter` are the same. `policy.go` is your file from the moment it lands: the generator never rewrites it and `orb upgrade` never touches it. The repository asks `Filter` before every list query — it is the only thing between a list request and every row in the table — and the use cases ask `CanRead` and `CanWrite` before returning or changing a record.
+
+`CanWrite` is asked about the record a write would leave and about the row it locked, so a rule that depends on the record's state holds:
+
+| Operation | `CanWrite` is asked about |
+|---|---|
+| create | the new record |
+| update | the record as it is and as the update would leave it, both inside the transaction that locked the row, so nobody can move a record to where they couldn't have created it |
+| delete | the record as it is, inside the transaction that locked the row and deletes it, so it can't change between the answer and the delete |
 
 **A custom module does not pass its own tests, and that is deliberate.** `policy_test.go` fails while any of the three still returns `gorbital.ErrNotImplemented`, the module answers 501 `not_implemented` to every request until they do not, and `orb doctor` names the module meanwhile. A module that serves every row to everyone must not look finished.
 

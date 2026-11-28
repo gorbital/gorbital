@@ -505,7 +505,11 @@ func moduleSummary(d recipes.ModuleData, plan genplan.Plan) string {
 		}
 	case recipes.ScopePublic:
 		fmt.Fprintf(&b, "  API:         %s, world-readable: reads are guard.Public()\n", d.RoutePath())
-		fmt.Fprintf(&b, "  Permissions: %s (writes only; reads need none)\n", d.PermWrite())
+		fmt.Fprintf(&b, "  Permissions: %s (writes only; reads need none), held by no role yet\n", d.PermWrite())
+		b.WriteString("  Writers:     none until the app grants it: name a role in Roles in\n")
+		fmt.Fprintf(&b, "               %s/module.go, such as platform_admin or\n", d.Dir())
+		b.WriteString("               one of your own like editor (never user, which every account\n")
+		b.WriteString("               holds), then go run ./cmd/api grant-role <email> <role>\n")
 	case recipes.ScopeCustom:
 		fmt.Fprintf(&b, "  API:         %s, with the module's own rule in policy.go\n", d.RoutePath())
 		fmt.Fprintf(&b, "  Permissions: %s, %s, and then CanRead, CanWrite and Filter\n", d.PermRead(), d.PermWrite())

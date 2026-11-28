@@ -8,10 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0
 
 ### Security
 
+- **`orb gen module --scope public` gave the write permission to the `user` role**, which every signed-in account holds without a grant. A public record has no owner and update and delete act on any record by ID, so with open registration, the default, anyone who signed up could change or delete every record. The permission is now held by no role until the app names one in `module.go`, `orb gen module` says so and how to grant it, and the generated tests sign up a real account and expect 403 on create, update and delete. Existing modules keep their code: the [upgrade notes](docs/guides/upgrade-notes.md#unreleased) give the line to change.
 - **The v0.1-layout templates no longer return the storage driver's error from `GET /ops/storage`**, as the library has since v0.3.5. `orb upgrade` brings the change to v0.1 apps: a fixed description in the response, the driver's error in the app's log. Until then, the v0.3.5 upgrade notes say how to make the change by hand.
 
 ### Fixed
 
+- **A `--scope custom` module's delete could be raced, and its update could store a record the policy refuses.** Delete read the record without a lock, asked `Policy.CanWrite` and deleted it outside a transaction; update asked `CanWrite` about the record as it was but not as it would be. Delete now asks about the row it locked, in the transaction that deletes it, and update also asks about the record it would store. Existing modules: see the [upgrade notes](docs/guides/upgrade-notes.md#unreleased).
 - **`orb version` and `orb doctor` didn't warn for a Go 1.27 release candidate**, which lacks the 1.27.4 fixes: `go1.27rc2` was compared with the 1.26 floor. A release candidate now has its minor's floor.
 - **`modules/jwt`'s package doc and the security-layers guide said `azp` is never read**, which isn't so when `AudienceClaim` names it, as it does for Clerk, and named Cognito and Firebase as providers whose ID and access tokens share an audience; Cognito's are told apart by the claim, and a Firebase ID token's `aud` is the project ID.
 
