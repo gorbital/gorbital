@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -315,5 +316,84 @@ func TestBasicAppKeepsEveryTable(t *testing.T) {
 		if rows != 0 {
 			t.Errorf("%s has %d rows in an app that doesn't serve its method", table, rows)
 		}
+	}
+}
+
+// TestDisabledAPIKeysRefuseExistingKeys: keys created while an app served
+// MethodAPIKeys open nothing once it doesn't (ADR-0089's threat model). The
+// first app serves every method and creates a user's key and a platform
+// service account's key; a basic app on the same database refuses both as
+// it refuses an unknown token, so the request has no actor: 401 on the
+// user's projects, where the key had 200, and 401 on /ops/auth/users, where
+// the service account had 403. It never authenticates them: neither key's
+// last_used_at is set, and with auth_api_keys renamed it still answers 401,
+// not the 503 a query of the missing table would give. The first app, the
+// control, still accepts the user's key.
+func TestDisabledAPIKeysRefuseExistingKeys(t *testing.T) {
+	full, url := newAppWithOptions(t)
+	pool, err := pgxpool.New(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	h := full.Handler()
+	ada, _ := signIn(t, full, "ada@example.com", "")
+	admin, _ := signIn(t, full, "admin@example.com", "platform_admin")
+	expires := time.Now().Add(7 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	userKey, userKeyID := createKey(t, h, "/v1/auth/api-keys", fmt.Sprintf(`{"name":"CI","expires_at":%q,"password":%q}`, expires, testPassword), ada)
+	account := do(t, h, "POST", "/ops/service-accounts", `{"name":"Billing sync"}`, admin...)
+	accountID, _ := account.json["id"].(string)
+	if account.code != http.StatusCreated || accountID == "" {
+		t.Fatalf("create service account = %d %s", account.code, account.body)
+	}
+	serviceKey, serviceKeyID := createKey(t, h, "/ops/service-accounts/"+accountID+"/keys", fmt.Sprintf(`{"name":"sync","expires_at":%q}`, expires), admin)
+	unknown := userKey[:len(userKey)-1] + "a"
+	if unknown == userKey {
+		unknown = userKey[:len(userKey)-1] + "b"
+	}
+
+	basic := buildAppWith(t, testConfig(t, map[string]string{"DATABASE_URL": url}), New(Methods(MethodPassword, MethodOperators))).Handler()
+	refused := func(when string) {
+		t.Helper()
+		for _, req := range []struct{ name, path, key string }{
+			{"a user's key", signedInEndpoint, userKey},
+			{"a service account's key", "/ops/auth/users", serviceKey},
+			{"an unknown key", signedInEndpoint, unknown},
+		} {
+			if r := do(t, basic, "GET", req.path, "", "Authorization", "Bearer "+req.key); r.code != http.StatusUnauthorized {
+				t.Errorf("%s: GET %s with %s in an app without API keys = %d %s, want 401", when, req.path, req.name, r.code, r.body)
+			}
+		}
+	}
+	refused("keys table present")
+
+	lastUsed := func(id string) *time.Time {
+		t.Helper()
+		var at *time.Time
+		if err := pool.QueryRow(context.Background(), `SELECT last_used_at FROM auth_api_keys WHERE id = $1`, id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	for _, id := range []string{userKeyID, serviceKeyID} {
+		if at := lastUsed(id); at != nil {
+			t.Errorf("key %s was used at %v by an app without API keys", id, at)
+		}
+	}
+
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE auth_api_keys RENAME TO auth_api_keys_away`); err != nil {
+		t.Fatal(err)
+	}
+	refused("keys table renamed")
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE auth_api_keys_away RENAME TO auth_api_keys`); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := do(t, h, "GET", signedInEndpoint, "", "Authorization", "Bearer "+userKey); r.code != http.StatusOK {
+		t.Errorf("GET %s with the key in the app that serves API keys = %d %s, want 200", signedInEndpoint, r.code, r.body)
+	}
+	if lastUsed(userKeyID) == nil {
+		t.Error("the app that serves API keys didn't record the key's use")
 	}
 }

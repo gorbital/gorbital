@@ -244,6 +244,8 @@ func (a *Authenticator) Middleware(logger *slog.Logger) func(http.Handler) http.
 
 Middleware authenticates each request with its session cookie (\_\_Host-session) or bearer token, a session token or an API key, and sets the principal (auth.WithPrincipal) for the handlers and guards after it. A request without valid credentials passes on without an actor; one with a malformed, unknown or wrong API key counts against the auth.api\_key\_failures\_per\_minute limit of its network.
 
+API keys are authenticated only when the app serves [MethodAPIKeys](#MethodAPIKeys). In an app that doesn't, a bearer token shaped like an API key passes on without an actor, as an unknown token does, without reading the keys table: keys created while the method was on, a user's or a service account's, open nothing.
+
 gorbital.New calls it after [Authenticator.Setup](#Authenticator.Setup); it panics before.
 
 *Since `v0.2.0`*
@@ -619,7 +621,8 @@ const (
 	MethodSocial Method = "social"
 	// MethodAPIKeys is the API keys of a signed-in account and the
 	// platform's service accounts, with their ops.service_accounts
-	// permissions.
+	// permissions. Without it no API key authenticates a request, not
+	// even one created while the method was served.
 	MethodAPIKeys Method = "api_keys"
 )
 ```
@@ -806,6 +809,8 @@ func Methods(m ...Method) Option
 Methods chooses the sign-in methods the app serves, such as authhttp.Methods(authhttp.MethodPassword, authhttp.MethodOperators) for an app that wants an email address, a password and the operators' account APIs. Without the option every method is served, which is v0.2's sign-in byte for byte.
 
 A method the app doesn't serve has no operations, so its paths are 404 and they leave the OpenAPI document, and it declares no runtime settings, jobs, rate limiters or permissions, so /ops doesn't list them and no role can be granted them. Its migrations are applied all the same: the tables exist and stay empty, so adding the method later is this one line and a restart (ADR-0089).
+
+Leaving out a method an app served before changes what its data opens. Without [MethodAPIKeys](#MethodAPIKeys) no API key authenticates a request, so the keys created before stop working, and revoking them needs the method on again or the database. Without [MethodTOTP](#MethodTOTP) an account that enrolled an authenticator app gets the second-factor challenge when it signs in and can't answer it, until an operator runs the reset-mfa command.
 
 [MethodPassword](#MethodPassword) is required: this package is the password implementation, and an app that doesn't want passwords wants another authenticator. A set without it, or with a method that doesn't exist, is reported by [Authenticator.CheckConfig](#Authenticator.CheckConfig), so the app exits with status 2 before it connects.
 

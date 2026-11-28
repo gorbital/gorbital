@@ -4,6 +4,27 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Unreleased
+
+**A security fix for apps that leave `MethodAPIKeys` out of `authhttp.Methods`**, which `orb new --auth basic` does. Such an app's auth middleware still authenticated API keys, so keys created on its database while the method was served, by this app or another, kept working on every route their scopes allowed, and the routes to revoke them were 404 ([changelog](../../CHANGELOG.md)). After the fix the app refuses every API key, as it refuses an unknown token: a request carrying one has no actor, and routes that need one answer 401. Nothing in the API, the OpenAPI document or the database changes.
+
+| Your app | What to do |
+|---|---|
+| Serves `MethodAPIKeys`: no `Methods` call, or one that names it (`orb new --auth full`) | Nothing. Its keys work as before |
+| Imports `gorbital.dev/gorbital/authhttp` from the library, with a `Methods` call that leaves `MethodAPIKeys` out | `go get gorbital.dev/gorbital@<release>` with the release that carries the fix, then `go mod tidy` |
+| Has its own copy of sign-in in `internal/modules/auth`, as `orb new` writes it since v0.2.1, whose `options.go` declares `Methods` | Make the change by hand. **`orb upgrade` doesn't bring it**: `gorbital.lock` records the module as ejected, the app's own code, and upgrades never change ejected modules; once `go.mod` requires a library release with the fix, `orb doctor` warns that the library's `authhttp` changed since the copy. In `internal/modules/auth/authhttp.go`, replace the last line of `Middleware` with the block below |
+| Has its own copy without `Methods`, made before v0.3.0, or is on the v0.1 layout | Nothing: those apps serve every method |
+
+```go
+	opts := []authlib.MiddlewareOption{authlib.WithCookieName(authlib.DefaultCookieName), authlib.WithLogger(logger)}
+	if a.opts.has(MethodAPIKeys) {
+		opts = append(opts, authlib.WithAPIKeys(svc))
+	}
+	return authlib.Middleware(svc, opts...)
+```
+
+After the change, keys created before stay in `auth_api_keys`, unusable. To revoke them, serve `MethodAPIKeys` again until they are revoked through the API, or revoke them in the database, which records no audit event: `UPDATE auth_api_keys SET revoked_at = now(), revoked_reason = 'revoked_by_admin' WHERE revoked_at IS NULL;`. Before you leave `MethodTOTP` out of an app that has served it, read [configuring sign-in](configuring-sign-in.md#options-that-were-planned-and-dropped): accounts that enrolled an authenticator app can't sign in without it.
+
 ## Upgrading to v0.3.5
 
 **A security release: upgrade every app.** Nothing in the API or the database changes, and the HTTP contract changes in one text: when the store doesn't answer, `GET /ops/storage`'s `error` field is a fixed description instead of the driver's error, which is now in the app's log. It moves go-jose to v4.1.9, which closes a CPU-exhaustion attack on `modules/jwt` and on Google and Apple sign-in that needs no account (GHSA-mgcc-cww5-fp2q), and OpenTelemetry to v1.47.0 ([changelog](../../CHANGELOG.md)).
