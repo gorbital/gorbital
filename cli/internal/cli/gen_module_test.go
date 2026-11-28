@@ -425,9 +425,18 @@ func TestGeneratedCodePasses(t *testing.T) {
 			before := readFile(t, manifest)
 			writeFile(t, manifest, before+"auth: none\n")
 			code, out, errOut := runOrb(t, append(args[1:], "--allow-dirty", "--no-input")...)
-			writeFile(t, manifest, before)
+			// Take back only the auth line, keeping what orb gen module
+			// recorded (leaflets: public under modules).
+			after := readFile(t, manifest)
+			if !strings.Contains(after, "auth: none\n") {
+				t.Fatalf("gorbital.yaml lost its auth line:\n%s", after)
+			}
+			writeFile(t, manifest, strings.Replace(after, "auth: none\n", "", 1))
 			if code != 0 {
 				t.Fatalf("orb %s with auth: none = %d\n%s%s", strings.Join(args[1:], " "), code, out, errOut)
+			}
+			if m := readFile(t, manifest); !strings.Contains(m, "leaflets: public") || strings.Contains(m, "auth: none") {
+				t.Fatalf("gorbital.yaml after the step:\n%s", m)
 			}
 			test := readFile(t, filepath.Join(dir, "internal", "modules", "leaflets", "leaflets_test.go"))
 			if strings.Contains(test, "authhttp") || !strings.Contains(test, `gorbital.Grants("user"`) {
