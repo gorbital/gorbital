@@ -152,6 +152,8 @@ func (a *Authorizer) AuthorizeScope(ctx context.Context, scopeID, permission str
 	if lookupErr != nil {
 		return scoped, lookupErr
 	}
+	// A grant in both lists needs the second factor.
+	extra = slices.DeleteFunc(slices.Clone(extra), func(perm string) bool { return slices.Contains(strong, perm) })
 	all := slices.Concat(extra, strong)
 	if slices.ContainsFunc(all, func(perm string) bool { return strings.HasPrefix(perm, "ops.") }) {
 		return scoped, fmt.Errorf("per-user grant of an operator permission: %v", all)
