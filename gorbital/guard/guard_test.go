@@ -392,3 +392,110 @@ func TestRateLimitByIPIgnoresSpoofedForwardedFor(t *testing.T) {
 		})
 	}
 }
+
+// TestGuardOrderHoldsWhateverTheDeclarationOrder declares a route's options
+// in a hostile order (a rate limit first, guard.Public and gorbital.Use
+// last, the permission after custom guards) and checks the order ADR-0082
+// documents still holds: the sign-in check runs before every guard, so an
+// anonymous request reaches none of them and can't spend a rate limit's
+// budget; group guards run before the route's; the route's guards run in
+// the order declared; all of them before the body is parsed; and
+// guard.Public, wherever it is declared, removes only the sign-in check,
+// never a guard.
+func TestGuardOrderHoldsWhateverTheDeclarationOrder(t *testing.T) {
+	var calls []string
+	record := func(name string) gorbital.RouteOption {
+		return guard.New(guard.Spec{Name: name, Statuses: []int{http.StatusTeapot}, Check: func(_ context.Context, req guard.Request) error {
+			calls = append(calls, name)
+			if req.Header("X-Refuse") == name {
+				return httpx.NewProblem(http.StatusTeapot, name, "refused by "+name)
+			}
+			return nil
+		}})
+	}
+	use := gorbital.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls = append(calls, "use")
+			next.ServeHTTP(w, r)
+		})
+	})
+	type bookInput struct {
+		ID   string `path:"id"`
+		Body struct {
+			Title string `json:"title" minLength:"1"`
+		}
+	}
+	s := mount(t, routes(func(r *gorbital.Router) {
+		books := r.Group("/v1/books", record("group_gate"))
+		gorbital.Post(books, "/{id}", ok[bookInput], record("route_first"), record("route_second"), guard.Permission("books.book.write"), use)
+		gorbital.Get(r, "/v1/limited/{id}", ok[idInput], guard.RateLimit(1, time.Minute, guard.ByIP()), record("after_limit"))
+		gorbital.Get(r, "/v1/drafts/{id}", ok[idInput], guard.Permission("books.book.read"), guard.Public())
+		gorbital.Get(r.Group("/v1/shelves", record("group_gate")), "/{id}", ok[idInput], guard.Public())
+	}))
+	send := func(method, target, body, refuse string, principal *auth.Principal) response {
+		t.Helper()
+		calls = nil
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.RemoteAddr = "192.0.2.1:1234"
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if refuse != "" {
+			req.Header.Set("X-Refuse", refuse)
+		}
+		if principal != nil {
+			req = req.WithContext(auth.WithPrincipal(req.Context(), *principal))
+		}
+		rec := httptest.NewRecorder()
+		s.mux.ServeHTTP(rec, req)
+		return response{status: rec.Code, code: problemCode(rec.Body.Bytes())}
+	}
+
+	const invalid = `{"title":""}` // only parsing refuses it
+	tests := []struct {
+		name      string
+		method    string
+		target    string
+		refuse    string
+		principal *auth.Principal
+		want      response
+		wantCalls []string
+	}{
+		{"anonymous reaches no guard", http.MethodPost, "/v1/books/bok_1", "", nil, response{status: 401, code: "unauthenticated"}, []string{"use"}},
+		{"group guard before the route's", http.MethodPost, "/v1/books/bok_1", "group_gate", session("books.book.write"), response{status: 418, code: "group_gate"}, []string{"use", "group_gate"}},
+		{"route guards in declaration order", http.MethodPost, "/v1/books/bok_1", "route_first", session("books.book.write"), response{status: 418, code: "route_first"}, []string{"use", "group_gate", "route_first"}},
+		{"permission declared last runs last", http.MethodPost, "/v1/books/bok_1", "", session(), response{status: 403, code: "forbidden"}, []string{"use", "group_gate", "route_first", "route_second"}},
+		{"every guard passed before parsing", http.MethodPost, "/v1/books/bok_1", "", session("books.book.write"), response{status: 422, code: "validation_failed"}, []string{"use", "group_gate", "route_first", "route_second"}},
+		{"Public declared last keeps the permission", http.MethodGet, "/v1/drafts/bok_1", "", nil, response{status: 401, code: "unauthenticated"}, nil},
+		{"Public declared last keeps the permission for a session", http.MethodGet, "/v1/drafts/bok_1", "", session(), response{status: 403, code: "forbidden"}, nil},
+		{"Public on the route keeps the group's guard", http.MethodGet, "/v1/shelves/shf_1", "group_gate", nil, response{status: 418, code: "group_gate"}, []string{"group_gate"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := ""
+			if tt.method == http.MethodPost {
+				body = invalid
+			}
+			if got := send(tt.method, tt.target, body, tt.refuse, tt.principal); got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+			if !slices.Equal(calls, tt.wantCalls) {
+				t.Errorf("ran %v, want %v", calls, tt.wantCalls)
+			}
+		})
+	}
+
+	t.Run("anonymous requests don't spend a rate limit declared first", func(t *testing.T) {
+		for i := range 3 {
+			if got := send(http.MethodGet, "/v1/limited/bok_1", "", "", nil); got != (response{status: 401, code: "unauthenticated"}) || len(calls) != 0 {
+				t.Fatalf("anonymous request %d: %+v, ran %v; want 401 before any guard", i+1, got, calls)
+			}
+		}
+		if got := send(http.MethodGet, "/v1/limited/bok_1", "", "", session()); got.status != 200 || !slices.Equal(calls, []string{"after_limit"}) {
+			t.Errorf("first signed-in request: %+v, ran %v; want 200 with its budget intact", got, calls)
+		}
+		if got := send(http.MethodGet, "/v1/limited/bok_1", "", "", session()); got.status != 429 || len(calls) != 0 {
+			t.Errorf("second signed-in request: %+v, ran %v; want 429 before the guard declared after the limit", got, calls)
+		}
+	})
+}

@@ -693,6 +693,40 @@ func TestLimits(t *testing.T) {
 	}
 }
 
+// TestResultsEvictOldest floods the Tester with results through
+// VerifyIDToken, which MaxPending doesn't limit, without advancing the
+// clock, so only the MaxResults cap can drop any: memory stays bounded at
+// MaxResults and the oldest go first.
+func TestResultsEvictOldest(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const extra = 3*MaxResults + 7
+	var ids []string
+	for i := range MaxResults + extra {
+		r, err := f.t.VerifyIDToken(ctx, social.Google, "not-a-token", "n")
+		if err != nil || r.State != StateFailed {
+			t.Fatalf("VerifyIDToken %d = %+v %v", i, r, err)
+		}
+		ids = append(ids, r.ID)
+		f.t.mu.Lock()
+		results, order := len(f.t.results), len(f.t.order)
+		f.t.mu.Unlock()
+		if want := min(i+1, MaxResults); results != want || order != want {
+			t.Fatalf("after %d results: %d kept, %d in order; want %d", i+1, results, order, want)
+		}
+	}
+	for i, id := range ids[:extra] {
+		if _, err := f.t.Result(id); !errors.Is(err, ErrTestNotFound) {
+			t.Fatalf("result %d of %d, older than the newest %d: %v, want ErrTestNotFound", i+1, len(ids), MaxResults, err)
+		}
+	}
+	for i, id := range ids[extra:] {
+		if r, err := f.t.Result(id); err != nil || r.ID != id {
+			t.Fatalf("result %d of the newest %d: %+v %v", i+1, MaxResults, r, err)
+		}
+	}
+}
+
 // TestConsoleHandler: the endpoints' statuses and codes.
 func TestConsoleHandler(t *testing.T) {
 	f := newFixture(t)
