@@ -99,7 +99,13 @@ var minimumGo = map[string]string{"": "1.26.11", "1.26": "1.26.11", "1.27": "1.2
 func minimumGoFor(have string) string {
 	parts := strings.SplitN(have, ".", 3)
 	if len(parts) >= 2 {
-		minor := parts[0] + "." + strings.TrimFunc(parts[1], func(r rune) bool { return r < '0' || r > '9' })
+		// The minor is its leading digits, so a release candidate such as
+		// 1.27rc2 has the floor of 1.27.
+		digits := strings.IndexFunc(parts[1], func(r rune) bool { return r < '0' || r > '9' })
+		if digits < 0 {
+			digits = len(parts[1])
+		}
+		minor := parts[0] + "." + parts[1][:digits]
 		if v, ok := minimumGo[minor]; ok {
 			return v
 		}

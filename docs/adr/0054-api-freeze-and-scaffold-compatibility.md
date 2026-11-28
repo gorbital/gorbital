@@ -115,7 +115,7 @@ pkg gorbital.dev/modules/jobs, const MinTimeout time.Duration
 
 ### 6. `gorelease` at release
 
-`.github/workflows/release-library.yml` runs on library tags (`v1.2.0`, `modules/auth/v1.2.0`) and by hand before tagging: it finds the module's previous release tag and runs `gorelease -base=<previous> -version=<tag>`, or `-base=none` for a first release or when the previous tag had another module path (every `apistock.dev` tag). It checks the version number against the API change as well as compatibility.
+`.github/workflows/release-library.yml` runs on library tags (`v1.2.0`, `modules/auth/v1.2.0`) and by hand before tagging: it finds the module's previous release tag and runs `gorelease -base=<previous> -version=<tag>`, or `-base=none` for a first release or when the previous tag had another module path (every `apistock.dev` tag). It checks the version number against the API change as well as compatibility. (Since 2026-11-28 it runs only by hand before tagging: after the tag, gorelease refuses a version that already exists.)
 
 ### 7. Scaffold compatibility check
 

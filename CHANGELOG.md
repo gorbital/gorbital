@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0
 
 ### Fixed
 
+- **`orb version` and `orb doctor` didn't warn for a Go 1.27 release candidate**, which lacks the 1.27.4 fixes: `go1.27rc2` was compared with the 1.26 floor. A release candidate now has its minor's floor.
 - **`modules/jwt`'s package doc and the security-layers guide said `azp` is never read**, which isn't so when `AudienceClaim` names it, as it does for Clerk, and named Cognito and Firebase as providers whose ID and access tokens share an audience; Cognito's are told apart by the claim, and a Firebase ID token's `aud` is the project ID.
 
 ## v0.3.5 (2026-11-28)
