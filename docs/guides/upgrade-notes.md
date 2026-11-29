@@ -13,7 +13,7 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 The `bearer` security scheme's description named `POST /v1/auth/login` and `POST /v1/auth/api-keys` in every app, including apps that serve neither route. It now names only the routes the app serves. An app that serves both keeps the same text. Two kinds of app get a new description:
 
 - one whose sign-in leaves `MethodAPIKeys` out of `authhttp.Methods`, which is what `orb new --auth basic` writes;
-- one that signs in with an authenticator other than the library's.
+- one that doesn't use the library's sign-in: an app made with `orb new --auth none`, or one with an authenticator of its own.
 
 In such an app, `TestOpenAPIIsCurrent` fails after `go get`, because `api/openapi.json` no longer matches. Write the files again and commit them:
 
