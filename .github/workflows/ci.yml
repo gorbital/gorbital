@@ -332,13 +332,24 @@ jobs:
       # A custom scope is generated red on purpose: its authorizer returns
       # gorbital.ErrNotImplemented until the app writes the rule, and its
       # test says so (ADR-0091's --scope custom, roadmap item 53). Every
-      # other package must pass.
+      # other package must pass. Then the authorizer is replaced with a
+      # finished one, and the tests the app is generated with must pass
+      # against it: without that, nothing showed they check what they say
+      # they do, or that an app that does its duties goes green.
       - name: run its tests
         working-directory: ${{ runner.temp }}/apps/profile-api
         run: |
           if [ "${{ matrix.scope }}" = custom ]; then
             go test $(go list ./... | grep -v /internal/modules/scope)
-            ! go test ./internal/modules/scope
+            # Not "! go test": bash -e doesn't stop on a command that "!"
+            # negates, so that line passed whatever the tests did.
+            if go test ./internal/modules/scope; then
+              echo "the generated scope module's tests pass before its authorizer is written" >&2
+              exit 1
+            fi
+            cp "$GITHUB_WORKSPACE/cli/internal/cli/testdata/scope-custom/authorizer.go" internal/modules/scope/authorizer.go
+            go vet ./internal/modules/scope
+            go test -count=1 -v ./internal/modules/scope
           else
             go test ./...
           fi
