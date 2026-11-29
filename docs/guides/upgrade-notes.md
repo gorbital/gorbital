@@ -12,6 +12,19 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 The library now requires pgx v5.12.0, a security release (see the [CHANGELOG](../../CHANGELOG.md)), and goose v3.30.2. `go get` brings both. An app that implements `pgx.BatchResults` itself, a test mock included, must add the new `Tx` method, or it stops compiling. An app that sends batches with `QueryExecModeSimpleProtocol`, or relies on `require_auth` or `channel_binding=require` without `sslmode=verify-full`, was exposed before this version and should upgrade.
 
+### The bearer scheme's description in the OpenAPI document
+
+The `bearer` security scheme's description named `POST /v1/auth/login` and `POST /v1/auth/api-keys` in every app, including apps that serve neither route. It now names only the routes the app serves. An app that serves both keeps the same text. Two kinds of app get a new description:
+
+- one whose sign-in leaves `MethodAPIKeys` out of `authhttp.Methods`, which is what `orb new --auth basic` writes;
+- one that doesn't use the library's sign-in: an app made with `orb new --auth none`, or one with an authenticator of its own.
+
+In such an app, `TestOpenAPIIsCurrent` fails after `go get`, because `api/openapi.json` no longer matches. Write the files again and commit them:
+
+```bash
+go run ./cmd/api openapi --dir api
+```
+
 ## Upgrading to v0.3.6
 
 **A security release: upgrade every app.** It fixes or documents what the [internal review of the v0.3 diff](../security/2026-11-v0.3-internal-review.md) found. Nothing in the library's API changes, and the library adds no migration. Most apps need only the library:
