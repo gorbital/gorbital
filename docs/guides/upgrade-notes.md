@@ -8,6 +8,10 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 *Not released yet: what `main` holds for the release after v0.3.6.*
 
+### pgx v5.12.0
+
+The library now requires pgx v5.12.0, a security release (see the [CHANGELOG](../../CHANGELOG.md)), and goose v3.30.2. `go get` brings both. An app that implements `pgx.BatchResults` itself, a test mock included, must add the new `Tx` method, or it stops compiling. An app that sends batches with `QueryExecModeSimpleProtocol`, or relies on `require_auth` or `channel_binding=require` without `sslmode=verify-full`, was exposed before this version and should upgrade.
+
 ### The bearer scheme's description in the OpenAPI document
 
 The `bearer` security scheme's description named `POST /v1/auth/login` and `POST /v1/auth/api-keys` in every app, including apps that serve neither route. It now names only the routes the app serves. An app that serves both keeps the same text. Two kinds of app get a new description:

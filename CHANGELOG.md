@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0
 
 ## Unreleased
 
+### Changed
+
+- **goose v3.30.2** in every module that runs migrations, the golden apps and the templates `orb new` writes. v3.28.0 required `github.com/pierrec/lz4/v4` v4.1.29, which its author retracted ("Reader.WriteTo silently drops data after a partial Read"), so `gorbital.dev/modules/postgres` and the nine modules and the composition module that require it named a retracted version in their module graph. No gorbital package imports lz4: nothing was built with it. With goose come newer indirect dependencies (`golang.org/x/text` v0.44.0, `golang.org/x/sync` v0.25.0, gRPC v1.85.0 among them).
+- **pgx v5.12.0**, a security release of the PostgreSQL driver, everywhere it is required, `orb` included. It fixes SQL injection through `SendBatch` in the simple query protocol ([GHSA-j38q-h3ph-jjpq](https://github.com/jackc/pgx/security/advisories/GHSA-j38q-h3ph-jjpq)) and, from v5.9.0 to v5.11.0, a server that skips authentication being accepted despite `require_auth` or `channel_binding=require` without `sslmode=verify-full` ([GHSA-95fj-3fxw-g62g](https://github.com/jackc/pgx/security/advisories/GHSA-95fj-3fxw-g62g)). The library uses neither the simple protocol for batches nor those settings; an app that does should upgrade. pgx v5.12.0 adds a `Tx` method to `BatchResults`, so an app's own implementation or mock of it needs one (see the upgrade notes).
+
 ### Fixed
 
 - **The OpenAPI document of an app without API keys named a route it doesn't serve.** The bearer scheme's description said a token could be "an API key (gbk_…) from POST /v1/auth/api-keys" in every app, though in an app that doesn't serve `MethodAPIKeys` that route answers 404 and keys are refused. The description now names only the login and API key routes the app serves, and an app with both keeps the text it had. `examples/api-basic` (`orb new --auth basic`) is the golden app whose document changes.
@@ -19,6 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0
 ### Removed
 
 - `cli/internal/recipes/v0.3.0/`, a tracked copy of the v0.3.0 templates that nothing embedded or read: no app was generated from it. It still pinned go-jose v4.1.4 and named `actor.WithScope`.
+
+### Release process
+
+- **The pre-tag API check covers every module, and holds patch releases to no API change.** *Release library*'s "Run workflow" ran gorelease for the root module only: every other module requires `gorbital.dev` at the version being released, which can't be downloaded before it is tagged, so their runs failed with `unknown revision` and none was ever checked. `scripts/gorelease.sh` now checks all of them, loading the commit's modules at the new version from a local proxy (`internal/tools/localproxy`). gorelease also passed a v0 patch that removed a function, since Go's rules let a v0 module change its API in any release; the script fails a patch on any API change, the rule [ADR-0054](docs/adr/0054-api-freeze-and-scaffold-compatibility.md) now states.
+- **The `consumer` job waits for the new tags to resolve** (`scripts/wait-for-release.sh`, up to 45 minutes) instead of failing on its first try, as it did in every release since v0.3.4 while the module proxy and `sum.golang.org` caught up.
 
 ## v0.3.6 (2026-11-28)
 

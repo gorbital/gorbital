@@ -115,7 +115,7 @@ pkg gorbital.dev/modules/jobs, const MinTimeout time.Duration
 
 ### 6. `gorelease` at release
 
-`.github/workflows/release-library.yml` runs on library tags (`v1.2.0`, `modules/auth/v1.2.0`) and by hand before tagging: it finds the module's previous release tag and runs `gorelease -base=<previous> -version=<tag>`, or `-base=none` for a first release or when the previous tag had another module path (every `apistock.dev` tag). It checks the version number against the API change as well as compatibility. (Since 2026-11-28 it runs only by hand before tagging: after the tag, gorelease refuses a version that already exists.)
+`.github/workflows/release-library.yml` runs on library tags (`v1.2.0`, `modules/auth/v1.2.0`) and by hand before tagging: it finds the module's previous release tag and runs `gorelease -base=<previous> -version=<tag>`, or `-base=none` for a first release or when the previous tag had another module path (every `apistock.dev` tag). It checks the version number against the API change as well as compatibility. (Since 2026-11-28 it runs only by hand before tagging: after the tag, gorelease refuses a version that already exists.) *Amended 2026-11-29:* `scripts/gorelease.sh` runs it for every released module, not only the root: a module that requires a sibling at the new version loads it from a local proxy of the commit (`internal/tools/localproxy`), since nothing is tagged yet. Before that, every module but the root failed with `unknown revision` and none was checked. gorelease also judges a v0 module by Go's rules, under which any release may change the API, so for a v0 patch it passed a removed function. ADR-0015 lets a v0 minor release break the API and says nothing about patches; the rule, stated here, is that **a patch release adds, removes and changes no exported API**: it fixes behaviour only. The script fails a patch on any API change gorelease lists, compatible or not.
 
 ### 7. Scaffold compatibility check
 
@@ -138,7 +138,7 @@ pkg gorbital.dev/modules/jobs, const MinTimeout time.Duration
 - The listings don't judge compatibility semantically (an added method on a sealed interface shows as a changed line and needs a reviewer's call); `gorelease` does at release.
 - The baseline check doesn't compare bounds (a `maxLength` lowered from 200 to 100 passes). Kept simple on purpose; add cases when one matters.
 - Recording `api/surface.json` during upgrades means an upgrade commit may show removed names; review it like any other upgrade diff.
-- Library modules can't run `gorelease` until `gorbital.dev` resolves (they require `gorbital.dev v0.0.0` through `replace`).
+- Library modules can't run `gorelease` until `gorbital.dev` resolves (they require `gorbital.dev v0.0.0` through `replace`). *Since 2026-11-29* they can before it does, through `scripts/gorelease.sh`'s local proxy.
 
 ## Consequences
 
