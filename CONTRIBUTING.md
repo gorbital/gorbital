@@ -58,16 +58,18 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
 
 **The bump belongs in the release commit, not in an ordinary pull request.** Between releases every `gorbital.dev` requirement, and `recipes.LibraryVersion`, name the last *published* version, because `orb new` generates an app outside this repository: it has no `replace` directives and resolves from the module proxy, so a version the proxy does not have yet fails `go mod tidy` in every generated app. Naming the new version is therefore the last thing that happens before the tags are pushed, and it is why a release is its own commit.
 
-1. **Point every requirement at the new version** and commit the result as the release commit, on a branch that is **not** under `release/`: the `release lines` ruleset reserves those for the maintenance lines in the table above and only lets a merged pull request update them, so a release-prep branch there can be created and then never pushed to again. `framework/release-vX.Y.Z` works. Nothing in the release is edited by hand.
+1. **Point every requirement at the new version** and commit the result as the release commit, on a branch that is **not** under `release/`: the `release lines` ruleset reserves those for the maintenance lines in the table above and only lets a merged pull request update them, so a release-prep branch there can be created and then never pushed to again. `framework/release-vX.Y.Z` works. No requirement is edited by hand.
 
    ```bash
    scripts/set-requirements.sh v0.3.2
-   git diff            # 22 go.mod files and recipes.LibraryVersion
+   git diff            # 20 library go.mod files (the root's and cli's require none), 7 golden apps', 1 tool's, and recipes.LibraryVersion
    ```
+
+   The script also moves the go.mod files that follow the library: the golden apps under `examples/` (`orb new` writes the requirements they name into every app, and `TestGoModMatchesGolden` fails when the two differ) and the `// indirect` `gorbital.dev` requirements of the tools under `internal/tools/`, which `go mod tidy` would otherwise change. `go mod tidy` in those directories should change nothing afterwards; if it does, commit what it changes and say why in the release commit.
 
    CI passes on that commit even though the version it names is not published: `orb new --local` and the golden apps replace **every** gorbital module with the checkout, so nothing resolves from the proxy. If a job does fail on `unknown revision`, a `replace` is missing rather than the release being early — add it instead of pushing the tag to make the error go away.
 
-2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow" and the version. Its `requirements` job must be green. Its `gorelease` job compares the module you name with its previous release and reports API changes the version number doesn't allow; it runs only from "Run workflow", because once a tag is on the module proxy it refuses the version as already existing. Running `scripts/set-requirements.sh v0.3.2 --check` locally proves the same thing, but the workflow leaves a record that the release was checked.
+2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow", the module `.` and the version. Its `requirements` job must be green. Its `gorelease` job compares the module you name with its previous release and reports API changes the version number doesn't allow; it runs only from "Run workflow", because once a tag is on the module proxy it refuses the version as already existing. Name the root module only: every other module requires `gorbital.dev` at the new version, which can't be downloaded before the root tag exists, so their `gorelease` fails with `unknown revision` whatever the change. `go run -C internal/tools/apicheck .` with an empty `git diff vPREVIOUS -- api/` is the check for them that a patch release adds no API. Running `scripts/set-requirements.sh v0.3.2 --check` locally proves the same thing, but the workflow leaves a record that the release was checked.
 
 3. **Create the tags**, which repeats the requirements check and refuses a dirty tree or a commit that isn't on `origin/main`.
 
@@ -77,6 +79,16 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
    ```
 
 4. **Watch the workflows.** Each tag push runs `requirements` again and then `consumer`, which does `go get` and `go build` in an empty module with no `replace` directives and no workspace: the only check that sees what a consumer sees. A red `consumer` job means the version is broken for everybody, and the fix is a new version, not a moved tag.
+
+   The first `consumer` runs usually fail anyway, with `unknown revision` or `verifying module: ... 404 Not Found`: they start within minutes of the push, before the module proxy and `sum.golang.org` know the new tags, and the proxy then caches the 404 for up to half an hour. That is not a broken release. Wait until every module resolves, then rerun the failed jobs (`gh run rerun <id> --failed`):
+
+   ```bash
+   for m in gorbital.dev gorbital.dev/gorbital gorbital.dev/cli $(find modules -name go.mod -not -path '*/testdata/*' | xargs -n1 dirname | sed 's|^|gorbital.dev/|'); do
+     GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$m@v0.3.2" >/dev/null 2>&1 || echo "not yet: $m"
+   done
+   ```
+
+   Run it from the repository's root; it prints nothing once the proxy has every module.
 
 5. **Publish the GitHub release.** *Release orb* builds and signs the binaries and leaves them on a **draft** release, so the tag is on the proxy while GitHub still shows the previous version as Latest. Nothing publishes it for you.
 

@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       module:
-        description: Module directory, such as ., gorbital or modules/auth
+        description: Module directory. Before tagging, only . (the others require gorbital.dev at the new version, which doesn't exist yet)
         required: true
         default: "."
       version:
