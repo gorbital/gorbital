@@ -4,6 +4,12 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
+## Unreleased
+
+### Changed
+
+- **goose v3.30.2** in every module that runs migrations, the golden apps and the templates `orb new` writes. v3.28.0 required `github.com/pierrec/lz4/v4` v4.1.29, which its author retracted ("Reader.WriteTo silently drops data after a partial Read"), so `gorbital.dev/modules/postgres` and the ten modules and the composition module that require it named a retracted version in their module graph. No gorbital package imports lz4: nothing was built with it. With goose come pgx v5.12.0 and newer indirect dependencies (`golang.org/x/text` v0.44.0, `golang.org/x/sync` v0.25.0, gRPC v1.85.0 among them).
+
 ## v0.3.6 (2026-11-28)
 
 ### Security
