@@ -422,6 +422,20 @@ func TestLocalDatabase(t *testing.T) {
 		{raw: "postgres://u@localhost:5432,127.0.0.1:5433,[::1]/app", want: true},
 		{raw: "postgres:///app?host=localhost,/var/run/postgresql", want: true},
 
+		// Names that start or end like a local host are somebody else's:
+		// a DNS name under localhost or a loopback address resolves
+		// wherever its owner points it (*.nip.io answers with the address
+		// in the name, but any other domain can answer anything).
+		{raw: "postgres://u@localhost.example.com:5432/app", want: false},
+		{raw: "postgres://u@127.0.0.1.nip.io:5432/app", want: false},
+		{raw: "postgres://u@db.localhost.example.com/app", want: false},
+		{raw: "postgres://u@127.0.0.1.example.com/app", want: false},
+		{raw: "postgres://u@localhost/app?host=localhost.example.com", want: false},
+		{raw: "postgres://u@localhost/app?host=127.0.0.1.nip.io", want: false},
+		{raw: "postgres:///app", env: map[string]string{"PGHOST": "localhost.example.com"}, want: false},
+		{raw: "postgres:///app", env: map[string]string{"PGHOST": "127.0.0.1.nip.io"}, want: false},
+		{raw: "postgres://u@localhost,localhost.example.com/app", want: false},
+
 		// Multiple hosts: one remote host anywhere in the list is enough.
 		{raw: "postgres://u@localhost,db.example.com/app", want: false},
 		{raw: "postgres://u@db.example.com,localhost/app", want: false},
