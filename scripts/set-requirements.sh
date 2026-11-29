@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# set-requirements.sh points every gorbital.dev requirement in this
-# repository at one version, and checks that they all already do.
+# set-requirements.sh points the gorbital.dev requirements of this
+# repository's modules, golden apps and tools at one version, and checks
+# that they all already do. A tool's direct requirements are its own (below).
 #
 #   scripts/set-requirements.sh v0.3.2           rewrite them
 #   scripts/set-requirements.sh v0.3.2 --check   check only; write nothing
@@ -13,7 +14,8 @@
 # for anyone who downloaded it.
 #
 # The go.mod files that follow the library are kept in step too, so the
-# release commit is the script's output and nothing is edited by hand:
+# release commit's go.mod changes are the script's output and no requirement
+# is edited by hand:
 #
 #   examples/*/go.mod, examples/v0.1/*/go.mod  the golden apps. orb new
 #       writes the requirements they name into every app it generates, and
@@ -98,10 +100,10 @@ follow() {
 for dir in "${dirs[@]}"; do
   follow "$dir"
 done
-for dir in "${apps[@]}"; do
+for dir in ${apps[@]+"${apps[@]}"}; do
   follow "$dir"
 done
-for dir in "${tools[@]}"; do
+for dir in ${tools[@]+"${tools[@]}"}; do
   follow "$dir" indirect
 done
 

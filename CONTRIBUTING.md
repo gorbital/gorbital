@@ -62,7 +62,7 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
 
    ```bash
    scripts/set-requirements.sh v0.3.2
-   git diff            # 22 library go.mod files, 7 golden apps', 1 tool's, and recipes.LibraryVersion
+   git diff            # 20 library go.mod files (the root's and cli's require none), 7 golden apps', 1 tool's, and recipes.LibraryVersion
    ```
 
    The script also moves the go.mod files that follow the library: the golden apps under `examples/` (`orb new` writes the requirements they name into every app, and `TestGoModMatchesGolden` fails when the two differ) and the `// indirect` `gorbital.dev` requirements of the tools under `internal/tools/`, which `go mod tidy` would otherwise change. `go mod tidy` in those directories should change nothing afterwards; if it does, commit what it changes and say why in the release commit.
