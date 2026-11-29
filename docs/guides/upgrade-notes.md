@@ -10,7 +10,7 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 ### pgx v5.12.0
 
-The library now requires pgx v5.12.0, a security release (see the [CHANGELOG](../../CHANGELOG.md)), and goose v3.30.2. `go get` brings both. An app that implements `pgx.BatchResults` itself, a test mock included, must add the new `Tx` method, or it stops compiling. An app that sends batches with `QueryExecModeSimpleProtocol`, or connects with `require_auth` or `channel_binding=require`, was exposed before this version and should upgrade.
+The library now requires pgx v5.12.0, a security release (see the [CHANGELOG](../../CHANGELOG.md)), and goose v3.30.2. `go get` brings both. An app that implements `pgx.BatchResults` itself, a test mock included, must add the new `Tx` method, or it stops compiling. An app that sends batches with `QueryExecModeSimpleProtocol`, or relies on `require_auth` or `channel_binding=require` without `sslmode=verify-full`, was exposed before this version and should upgrade.
 
 ## Upgrading to v0.3.6
 
