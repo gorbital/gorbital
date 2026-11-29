@@ -4,6 +4,22 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
+## Unreleased
+
+### Fixed
+
+- **The OpenAPI document of an app without API keys named a route it doesn't serve.** The bearer scheme's description said a token could be "an API key (gbk_…) from POST /v1/auth/api-keys" in every app, though in an app that doesn't serve `MethodAPIKeys` that route answers 404 and keys are refused. The description now names only the login and API key routes the app serves, and an app with both keeps the text it had. `examples/api-basic` (`orb new --auth basic`) is the golden app whose document changes.
+- **The `docs/v0.3-roadmap.md` row for `postgres.WithScope` said new apps use the setting `gorbital.scope_id`**, which the code never did; every app sets `gorbital.org_id`, as ADR-0088 was corrected to say in v0.3.6.
+
+### Documentation
+
+- The [sign-in hooks guide](docs/guides/sign-in-hooks.md#security-rules) says that an `OnRegister` hook slower than registration's 300 ms floor tells a timer which addresses have accounts, and that an `AfterLogin` hook must honour its context, since one that doesn't keeps running after the 5-second wait (AUTH-1).
+- [The code in your repo](docs/guides/the-code-in-your-repo.md#orb-doctor---security) says what `orb doctor --security`'s provenance check can't catch, an entry whose version and hash were both rewritten, and to put `gorbital.lock` under `CODEOWNERS` in an app with copied modules (CLI-3).
+
+### Removed
+
+- `cli/internal/recipes/v0.3.0/`, a tracked copy of the v0.3.0 templates that nothing embedded or read: no app was generated from it. It still pinned go-jose v4.1.4 and named `actor.WithScope`.
+
 ## v0.3.6 (2026-11-28)
 
 ### Security

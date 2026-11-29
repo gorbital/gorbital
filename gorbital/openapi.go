@@ -22,8 +22,42 @@ import (
 )
 
 // bearerDescription describes the bearer security scheme in the OpenAPI
-// document, as a v0.1 app's routes.go does.
+// document of an app that serves sign-in and API keys, as a v0.1 app's
+// routes.go does. describeBearer picks the description for the routes the
+// app serves.
 const bearerDescription = `Session token from POST /v1/auth/login with "transport": "bearer", or an API key (gbk_…) from POST /v1/auth/api-keys. Browsers use the session cookie that login sets instead.`
+
+// The bearer scheme's description in an app that serves only one, or
+// neither, of the routes bearerDescription names.
+const (
+	bearerSessionDescription = `Session token from POST /v1/auth/login with "transport": "bearer". Browsers use the session cookie that login sets instead.`
+	bearerAPIKeyDescription  = `An API key (gbk_…) from POST /v1/auth/api-keys.`
+	bearerOtherDescription   = `A token the app accepts, sent as Authorization: Bearer <token>.`
+)
+
+// describeBearer describes the bearer scheme by the routes the app serves,
+// so that the document doesn't name a route that answers 404 (ADR-0089):
+// an app without API keys (authhttp.MethodAPIKeys) accepts no gbk_ key.
+func describeBearer(api huma.API) {
+	scheme := api.OpenAPI().Components.SecuritySchemes[openapi.BearerScheme]
+	if scheme == nil {
+		return
+	}
+	serves := func(path string) bool {
+		item := api.OpenAPI().Paths[path]
+		return item != nil && item.Post != nil
+	}
+	switch login, keys := serves(signInPrefix+"login"), serves(signInPrefix+"api-keys"); {
+	case login && keys:
+		scheme.Description = bearerDescription
+	case login:
+		scheme.Description = bearerSessionDescription
+	case keys:
+		scheme.Description = bearerAPIKeyDescription
+	default:
+		scheme.Description = bearerOtherDescription
+	}
+}
 
 type versionOutput struct {
 	Body buildinfo.Info
@@ -72,6 +106,7 @@ func buildAPI(cfg Config, o options, modules []Module, deps Deps, scope Scope, s
 		return nil, nil, nil, err
 	}
 	documentIdempotencyKey(api)
+	describeBearer(api)
 
 	if cfg.DocsEnabled {
 		openapi.MountDocs(mux, openapi.DocsOptions{Title: o.name + " API"})
