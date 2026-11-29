@@ -156,6 +156,8 @@ A hook's error that isn't a refusal is recorded on its span with an error status
 - **Fail closed.** Return the database error from `BeforeLogin`: sign-in then fails with 500 instead of letting someone through whom the hook couldn't check.
 - **Never log secrets.** Hooks receive no password, token or code. Log the user ID, not the email address.
 - **Keep BeforeLogin fast.** It holds a transaction open during every sign-in.
+- **Keep OnRegister well under 300 ms.** Email registration takes at least 300 ms whether or not the address has an account, so the two can't be told apart by timing. `OnRegister` runs only for a new account, inside that time: a hook that takes longer makes registering a free address slower than registering a taken one, and so tells anyone with a timer which addresses have accounts. Move slow work to a job inserted in `tx`.
+- **Honour the context in AfterLogin.** The response waits for the hooks at most 5 seconds and then cancels their context, but Go can't stop a goroutine: a hook that ignores its context keeps running, and holding what it holds, after the response has gone. Pass `ctx` to every call the hook makes.
 - **Refusal codes are part of the API.** Clients branch on them; don't rename them.
 
 ## Testing

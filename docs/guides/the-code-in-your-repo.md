@@ -146,6 +146,8 @@ Three things it works out that you cannot see by eye:
 | **What changed upstream** | Only among the files you actually hold. A file the library added after your copy is listed separately, because it is not a change to anything you have |
 | **What you changed** | Your file against the recorded version copied again. Import grouping is ignored — `orb` has changed how it groups imports between releases, and counting that as your edit would put most of a module in the list and make the list worthless |
 
+Provenance catches an edit to the recorded hash, not an edit to the version and the hash together: an entry rewritten to name the version the app requires now, with that version's hash, verifies, and both checks then report a copy that is up to date. Anyone who can commit can make that edit, and nothing inside the file can stop them, since the same access edits any checksum it carried. So in an app with copied modules, protect `gorbital.lock` the way you protect the copies: list it, with `internal/modules/`, in the repository's [`CODEOWNERS`](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners), and treat a change to an entry's `version` or `sha256` in review as a claim that the copy was brought up to date.
+
 The second half runs static rules over your own code: the Go syntax trees under `cmd/` and `internal/`, and the SQL in `db/migrations`. Seven rules, each with the file, the line, what goes wrong and the fix.
 
 | Rule | What it looks for |

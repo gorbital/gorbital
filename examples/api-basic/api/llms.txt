@@ -6,7 +6,7 @@ Every endpoint below links to its reference page as Markdown. The OpenAPI docume
 
 ## Authentication
 
-- `bearer` (bearer): Session token from POST /v1/auth/login with "transport": "bearer", or an API key (gbk_…) from POST /v1/auth/api-keys. Browsers use the session cookie that login sets instead.
+- `bearer` (bearer): Session token from POST /v1/auth/login with "transport": "bearer". Browsers use the session cookie that login sets instead.
 
 ## Ops: audit
 
