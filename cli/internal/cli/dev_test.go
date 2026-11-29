@@ -435,6 +435,9 @@ func TestLocalDatabase(t *testing.T) {
 		{raw: "postgres:///app", env: map[string]string{"PGHOST": "localhost.example.com"}, want: false},
 		{raw: "postgres:///app", env: map[string]string{"PGHOST": "127.0.0.1.nip.io"}, want: false},
 		{raw: "postgres://u@localhost,localhost.example.com/app", want: false},
+		{raw: "postgres://u@notlocalhost/app", want: false},
+		{raw: "postgres://u@db.localhost/app", want: false},
+		{raw: "postgres://u@my-localhost:5432/app", want: false},
 
 		// Multiple hosts: one remote host anywhere in the list is enough.
 		{raw: "postgres://u@localhost,db.example.com/app", want: false},

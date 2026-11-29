@@ -342,7 +342,8 @@ jobs:
           if [ "${{ matrix.scope }}" = custom ]; then
             go test $(go list ./... | grep -v /internal/modules/scope)
             # Not "! go test": bash -e doesn't stop on a command that "!"
-            # negates, so that line passed whatever the tests did.
+            # negates, so with commands after it the step would pass
+            # whatever the tests did.
             if go test ./internal/modules/scope; then
               echo "the generated scope module's tests pass before its authorizer is written" >&2
               exit 1
