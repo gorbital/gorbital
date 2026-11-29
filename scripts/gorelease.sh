@@ -16,7 +16,7 @@
 #
 # gorelease judges compatibility by the Go rules, under which a v0 module
 # may change its API in any release. The project's rule is stricter: a
-# patch release changes no exported API (ADR-0015, ADR-0054). So for a
+# patch release changes no exported API (ADR-0054, section 6). So for a
 # patch, any change gorelease lists, compatible or not, fails the module.
 set -euo pipefail
 
@@ -29,22 +29,28 @@ fi
 
 cd "$(git rev-parse --show-toplevel)"
 repo=$PWD
+# Settings from go env -w (GOPRIVATE, GONOSUMDB, ...) would outlive the
+# unsets below; read none of them.
+export GOENV=off
 gorelease=$(command -v gorelease || true)
 if [[ -z $gorelease ]]; then
   echo "gorelease.sh: gorelease isn't on PATH: go install golang.org/x/exp/cmd/gorelease@<the version release-library.yml pins>" >&2
   exit 2
 fi
 
-dirs=("$@")
-if [[ ${#dirs[@]} -eq 0 ]]; then
-  # The modules a release tags (ADR-0081), as set-requirements.sh lists them.
-  dirs=(.)
-  while IFS= read -r mod; do
-    dirs+=("$(dirname "$mod")")
-  done < <(find modules -name go.mod -not -path '*/testdata/*' | sort)
-  [[ -f gorbital/go.mod ]] && dirs+=(gorbital)
-  [[ -f cli/go.mod ]] && dirs+=(cli)
-fi
+dirs=()
+for dir in "$@"; do
+  # ./modules/auth and modules/auth/ name modules/auth; anything else
+  # outside the repository would find no tag and skip the patch rule.
+  while [[ $dir == ./* ]]; do dir=${dir#./}; done
+  while [[ $dir == */ && $dir != / ]]; do dir=${dir%/}; done
+  [[ -z $dir ]] && dir=.
+  if [[ $dir == /* || $dir == .. || $dir == ../* || $dir == */../* || $dir == */.. || $dir == */./* || $dir == */. ]]; then
+    echo "gorelease.sh: give a module directory relative to the repository root, such as modules/auth, not $dir" >&2
+    exit 2
+  fi
+  dirs+=("$dir")
+done
 
 tmp=$(mktemp -d)
 cleanup() {
@@ -56,6 +62,21 @@ trap cleanup EXIT
 git worktree add --quiet --detach "$tmp/tree" HEAD
 start=$(git -C "$tmp/tree" rev-parse HEAD)
 
+# A module whose go.mod names another version of a sibling would ask
+# proxy.golang.org for it, which would cache its absence before the tag.
+(cd "$tmp/tree" && scripts/set-requirements.sh "$version" --check)
+
+if [[ ${#dirs[@]} -eq 0 ]]; then
+  # The modules a release tags (ADR-0081), as set-requirements.sh lists them,
+  # in the commit being checked.
+  dirs=(.)
+  while IFS= read -r mod; do
+    dirs+=("$(dirname "$mod")")
+  done < <(cd "$tmp/tree" && find modules -name go.mod -not -path '*/testdata/*' | sort)
+  [[ -f "$tmp/tree/gorbital/go.mod" ]] && dirs+=(gorbital)
+  [[ -f "$tmp/tree/cli/go.mod" ]] && dirs+=(cli)
+fi
+
 go run -C "$tmp/tree/internal/tools/localproxy" . -root "$tmp/tree" -version "$version" -out "$tmp/proxy"
 
 export GOMODCACHE="$tmp/modcache" GOFLAGS=-modcacherw GOWORK=off
@@ -64,20 +85,33 @@ unset GOPRIVATE GONOPROXY
 
 # minor prints a version's major and minor, such as v0.3 for v0.3.7.
 minor() { [[ $1 =~ ^(v[0-9]+\.[0-9]+)\. ]] && echo "${BASH_REMATCH[1]}"; }
+# below reports whether release $1 (vX.Y.Z) comes before $2's X.Y.Z, so
+# v0.3.6 is below v0.3.7 and v0.3.7-rc.1, and v0.3.7 is below neither.
+below() {
+  local a b i
+  [[ $1 =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+) ]] && a=("${BASH_REMATCH[@]:1:3}")
+  [[ $2 =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+) ]] && b=("${BASH_REMATCH[@]:1:3}")
+  for i in 0 1 2; do
+    ((10#${a[i]} < 10#${b[i]})) && return 0
+    ((10#${a[i]} > 10#${b[i]})) && return 1
+  done
+  return 1
+}
 
 failed=()
 for dir in "${dirs[@]}"; do
-  dir=${dir%/}
   [[ -f "$tmp/tree/$dir/go.mod" ]] || { echo "gorelease.sh: no module in $dir" >&2; failed+=("$dir"); continue; }
   prefix=""
   [[ $dir != . ]] && prefix="$dir/"
   module=$(sed -n 's/^module //p' "$tmp/tree/$dir/go.mod")
 
-  # The newest earlier release tag of the module, ignoring pre-releases;
-  # releases before the rename to gorbital.dev had another module path.
-  base=$(git tag --list "${prefix}v*" --sort=-v:refname |
-    grep -E "^${prefix}v[0-9]+\.[0-9]+\.[0-9]+$" |
-    grep -v -x "${prefix}${version}" | head -n 1 || true)
+  # The newest release tag of the module below the version, ignoring
+  # pre-releases; releases before the rename to gorbital.dev had another
+  # module path.
+  base=""
+  while IFS= read -r tag; do
+    if below "${tag#"$prefix"}" "$version"; then base=$tag; break; fi
+  done < <(git tag --list "${prefix}v*" --sort=-v:refname | grep -E "^${prefix}v[0-9]+\.[0-9]+\.[0-9]+$" || true)
   if [[ -n $base && "$(git show "$base:${prefix}go.mod" 2>/dev/null | sed -n 's/^module //p')" != "$module" ]]; then
     base=""
   fi
@@ -89,21 +123,29 @@ for dir in "${dirs[@]}"; do
   # worktree only: gorelease refuses uncommitted changes.
   git -C "$tmp/tree" reset --quiet --hard "$start"
   git -C "$tmp/tree" clean --quiet -d --force
-  (
-    cd "$tmp/tree/$dir"
-    cp go.mod "$tmp/go.mod.keep"
-    # Only replace lines name a module with =>; drop the gorbital.dev ones.
-    for old in $(grep -v '^[[:space:]]*//' go.mod | sed -nE 's/^[[:space:]]*(replace[[:space:]]+)?(gorbital\.dev[^[:space:]]*)([[:space:]]+v[^[:space:]]+)?[[:space:]]+=>.*/\2/p' | sort -u); do
-      go mod edit -dropreplace="$old"
-    done
-    go mod tidy >/dev/null
+  # set -e doesn't apply inside a tested subshell, so each step says so.
+  if ! (
+    cd "$tmp/tree/$dir" || exit 1
+    cp go.mod "$tmp/go.mod.keep" || exit 1
+    # Only replace lines name a module with =>; drop the gorbital.dev ones,
+    # with or without a version on the left.
+    while read -r old; do
+      [[ -n $old ]] || continue
+      go mod edit -dropreplace="$old" || exit 1
+    done < <(grep -v '^[[:space:]]*//' go.mod | sed -nE 's/^[[:space:]]*(replace[[:space:]]+)?(gorbital\.dev[^[:space:]]*)([[:space:]]+(v[^[:space:]]+))?[[:space:]]+=>.*/\2@\4/p' | sed 's/@$//' | sort -u)
+    go mod tidy >/dev/null || exit 1
     cp "$tmp/go.mod.keep" go.mod
-  )
-  # go mod tidy writes a go.sum where there was none.
+  ); then
+    echo "gorelease.sh: go mod tidy failed in $dir" >&2
+    failed+=("$dir")
+    continue
+  fi
+  # go mod tidy writes a go.sum where there was none. A commit of the
+  # temporary worktree only: no hooks, no signing.
   if [[ -n "$(git -C "$tmp/tree" status --porcelain)" ]]; then
     git -C "$tmp/tree" add --all
-    git -C "$tmp/tree" -c user.name=gorelease.sh -c user.email=gorelease.sh@localhost \
-      commit --quiet --message "go.sum for gorelease"
+    git -C "$tmp/tree" -c user.name=gorelease.sh -c user.email=gorelease.sh@localhost -c commit.gpgsign=false \
+      commit --quiet --no-verify --message "go.sum for gorelease"
   fi
 
   echo "== $module $version (base ${base:-none})"
@@ -121,7 +163,7 @@ for dir in "${dirs[@]}"; do
     continue
   fi
   if [[ -n $base && "$(minor "$base")" == "$(minor "$version")" ]] && grep -qE '^## (incompatible|compatible) changes' <<<"$out"; then
-    echo "gorelease.sh: $base to $version is a patch release, and a patch changes no exported API (ADR-0015)" >&2
+    echo "gorelease.sh: $base to $version is a patch release, and a patch changes no exported API (ADR-0054)" >&2
     failed+=("$dir")
   fi
 done

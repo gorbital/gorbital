@@ -24,6 +24,7 @@ func repo(t *testing.T) string {
 	dir := t.TempDir()
 	files := map[string]string{
 		"go.mod":                    "module example.com/root\n\ngo 1.26.0\n",
+		"LICENSE":                   "the root licence\n",
 		"root.go":                   "package root\n",
 		"modules/auth/go.mod":       "module example.com/root/modules/auth\n\ngo 1.26.0\n\nrequire example.com/root v0.1.0\n\nreplace example.com/root => ../..\n",
 		"modules/auth/auth.go":      "package auth\n",
@@ -60,13 +61,19 @@ func repo(t *testing.T) string {
 func TestServesEveryReleasedModuleWithoutLists(t *testing.T) {
 	root := repo(t)
 	out := t.TempDir()
-	if err := run(root, "v0.2.0", out, "HEAD"); err != nil {
+	// An annotated tag, as every release tag is, names the commit.
+	tag := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@localhost", "tag", "-a", "-m", "fixture", "v0.1.0")
+	tag.Dir = root
+	if b, err := tag.CombinedOutput(); err != nil {
+		t.Fatalf("git tag: %v\n%s", err, b)
+	}
+	if err := run(root, "v0.2.0", out, "v0.1.0"); err != nil {
 		t.Fatal(err)
 	}
 
 	for path, want := range map[string][]string{
-		"example.com/root":              {"example.com/root@v0.2.0/go.mod", "example.com/root@v0.2.0/root.go"},
-		"example.com/root/modules/auth": {"example.com/root/modules/auth@v0.2.0/auth.go", "example.com/root/modules/auth@v0.2.0/go.mod", "example.com/root/modules/auth@v0.2.0/testdata/x"},
+		"example.com/root":              {"example.com/root@v0.2.0/LICENSE", "example.com/root@v0.2.0/go.mod", "example.com/root@v0.2.0/root.go"},
+		"example.com/root/modules/auth": {"example.com/root/modules/auth@v0.2.0/LICENSE", "example.com/root/modules/auth@v0.2.0/auth.go", "example.com/root/modules/auth@v0.2.0/go.mod", "example.com/root/modules/auth@v0.2.0/testdata/x"},
 	} {
 		at := filepath.Join(out, filepath.FromSlash(path), "@v")
 		if _, err := os.Stat(filepath.Join(at, "list")); !os.IsNotExist(err) {

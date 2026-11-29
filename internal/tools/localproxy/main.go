@@ -8,8 +8,10 @@
 //	GOPROXY=file:///tmp/proxy,https://proxy.golang.org GONOSUMDB=gorbital.dev gorelease ...
 //
 // Each module's zip is made from the commit (-rev, default HEAD), as git
-// archive gives it, the way the module proxy makes one from a tag, so
-// uncommitted changes are not in it.
+// archive gives it, the way the go command makes one from a tag, so
+// uncommitted changes are not in it. Like the go command, it adds the
+// repository's LICENSE to a module in a subdirectory that has none, so
+// the zips hash as proxy.golang.org's do.
 //
 // The proxy has no version lists, only the files for the version itself.
 // gorelease refuses a version that the module's list already holds, so
@@ -24,6 +26,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -64,7 +67,7 @@ func run(root, version, out, rev string) error {
 		}
 		root = strings.TrimSpace(string(top))
 	}
-	commit, err := exec.Command("git", "-C", root, "show", "-s", "--format=%H %cI", "--end-of-options", rev).Output() //nolint:gosec // git, on the -rev the person running it gave
+	commit, err := exec.Command("git", "-C", root, "show", "-s", "--format=%H %cI", "--end-of-options", rev+"^{commit}").Output() //nolint:gosec // git, on the -rev the person running it gave
 	if err != nil {
 		return fmt.Errorf("read commit %s: %w", rev, err)
 	}
@@ -154,6 +157,14 @@ func serve(tree string, when time.Time, dir, version, out string) error {
 		return err
 	}
 
+	// The go command gives a module in a subdirectory without a LICENSE
+	// the repository's.
+	if dir != "." {
+		if err := addRootLicense(tree, dir); err != nil {
+			return err
+		}
+	}
+
 	// CreateFromDir leaves out the nested modules, as the proxy does.
 	var z bytes.Buffer
 	if err := zip.CreateFromDir(&z, m, filepath.Join(tree, filepath.FromSlash(dir))); err != nil {
@@ -176,4 +187,21 @@ func serve(tree string, when time.Time, dir, version, out string) error {
 		}
 	}
 	return nil
+}
+
+// addRootLicense copies tree's LICENSE into the module in dir when the
+// module has none, as the go command does when it makes a module zip.
+func addRootLicense(tree, dir string) error {
+	own := filepath.Join(tree, filepath.FromSlash(dir), "LICENSE")
+	if _, err := os.Lstat(own); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(tree, "LICENSE")) //nolint:gosec // the repository's own files
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(own, data, 0o644) //nolint:gosec // a file of the extracted tree, read only by the zip
 }
