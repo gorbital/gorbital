@@ -3,7 +3,12 @@ package jobs_test
 import (
 	"context"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gorbital.dev/modules/jobs"
 )
@@ -92,4 +97,97 @@ func TestListenerReconnectsAfterItsConnectionIsKilled(t *testing.T) {
 		v, err := b.manager.Definition(ctx, "cleanup_sessions")
 		return err == nil && !v.Config.Enabled && v.Version == version+1
 	})
+}
+
+// TestListenerListensBeforeItReloads checks the order the listener follows
+// on reconnecting: LISTEN, then the full reload. In the other order, a
+// change committed after the reload has read the definitions and before
+// LISTEN takes effect notifies nobody and isn't in what the reload read,
+// so the instance misses it until the periodic resync, minutes later.
+//
+// Instance B's pool traces its queries. Once B's listener is killed, the
+// next full reload B makes, the one on reconnecting, commits a change
+// through instance A the moment it has read the definitions, before it
+// returns. Listening first, B is already listening and gets the
+// notification; reloading first, B never sees the change within the wait.
+func TestListenerListensBeforeItReloads(t *testing.T) {
+	ctx := operator()
+	pool := newPool(t)
+	a := newManager(t, pool)
+
+	hook := &reloadHook{}
+	cfg := pool.Config()
+	cfg.ConnConfig.Tracer = hook
+	traced, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(traced.Close)
+	b := newManager(t, traced)
+	run(t, b.manager)
+
+	listener := func() (int32, bool) {
+		var pid int32
+		err := pool.QueryRow(context.Background(), `SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND query = 'LISTEN gorbital_jobs' AND pid <> pg_backend_pid()`).Scan(&pid)
+		return pid, err == nil
+	}
+	var pid int32
+	waitFor(t, "instance B to listen", func() bool { var ok bool; pid, ok = listener(); return ok })
+
+	// Arm the hook after the kill: B waits a second before reconnecting,
+	// so the reload it fires on is the one on reconnecting. (A B that
+	// reloads first has finished its first reload before it listens.)
+	var ok bool
+	if err := pool.QueryRow(context.Background(), "SELECT pg_terminate_backend($1)", pid).Scan(&ok); err != nil || !ok {
+		t.Fatalf("pg_terminate_backend(%d) = %v, %v", pid, ok, err)
+	}
+	changed := make(chan error, 1)
+	hook.arm(func() {
+		_, err := a.manager.Update(ctx, "cleanup_sessions", jobs.ConfigPatch{MaxAttempts: ptr(42)}, jobs.Change{Version: 0, Reason: "during the reload"})
+		changed <- err
+	})
+	if err := receive(t, changed, "instance B to reload on reconnecting"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "instance B to see the change committed while it reloaded", func() bool {
+		v, err := b.manager.Definition(ctx, "cleanup_sessions")
+		return err == nil && v.Config.MaxAttempts == 42 && v.Version == 1
+	})
+}
+
+// reloadHook is a query tracer that runs a function, once it is armed, when
+// the next full reload of the job definitions has read them: the query
+// Manager.Reload makes, SELECT ... FROM jobs_definitions WHERE org_id IS
+// NULL with no name.
+type reloadHook struct {
+	mu sync.Mutex
+	fn func()
+}
+
+type tracedSQL struct{}
+
+func (h *reloadHook) arm(fn func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.fn = fn
+}
+
+func (h *reloadHook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, tracedSQL{}, data.SQL)
+}
+
+func (h *reloadHook) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	sql, _ := ctx.Value(tracedSQL{}).(string)
+	sql = strings.TrimSpace(sql)
+	if data.Err != nil || !strings.Contains(sql, "FROM jobs_definitions") || !strings.HasSuffix(sql, "WHERE org_id IS NULL") {
+		return
+	}
+	h.mu.Lock()
+	fn := h.fn
+	h.fn = nil
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
