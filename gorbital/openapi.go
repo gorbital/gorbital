@@ -31,8 +31,8 @@ const bearerDescription = `Session token from POST /v1/auth/login with "transpor
 // neither, of the routes bearerDescription names.
 const (
 	bearerSessionDescription = `Session token from POST /v1/auth/login with "transport": "bearer". Browsers use the session cookie that login sets instead.`
-	bearerAPIKeyDescription  = `An API key (gbk_…) from POST /v1/auth/api-keys.`
-	bearerOtherDescription   = `A token the app accepts, sent as Authorization: Bearer <token>.`
+	bearerAPIKeyDescription  = `An API key (gbk_…) from POST /v1/auth/api-keys.`                 //nolint:gosec // G101: a description, not a credential
+	bearerOtherDescription   = `A token the app accepts, sent as Authorization: Bearer <token>.` //nolint:gosec // G101: a description, not a credential
 )
 
 // describeBearer describes the bearer scheme by the routes the app serves,
