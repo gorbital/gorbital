@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"gorbital.dev/cli/internal/recipes"
 )
@@ -90,7 +93,11 @@ func testAddRLS(t *testing.T, layout, scope string) {
 		return v.String()
 	}
 
-	// An existing database with data in two organisations.
+	// An existing database with data in two organisations. A run that
+	// stopped before its cleanup can leave the database and the role, so
+	// both go first, and again when the test ends.
+	dropRLSDatabase(t, adminURL)
+	t.Cleanup(func() { dropRLSDatabase(t, adminURL) })
 	tool("createdb", adminURL, "orb_e2e_rls")
 	tool("migrate", dbURL)
 	column := "org_id"
@@ -186,5 +193,27 @@ func testAddRLS(t *testing.T, layout, scope string) {
 	test.Env = append(os.Environ(), "GORBITAL_REQUIRE_DB=1")
 	if out, err := test.CombinedOutput(); err != nil {
 		t.Errorf("the app's tests with row-level security: %v\n%s", err, out)
+	}
+}
+
+// dropRLSDatabase drops the database TestAddRLS creates and then its role,
+// which holds privileges only in that database, from a connection of its
+// own to the server at adminURL.
+func dropRLSDatabase(t *testing.T, adminURL string) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, adminURL)
+	if err != nil {
+		t.Errorf("drop the end-to-end database: %v", err)
+		return
+	}
+	defer conn.Close(ctx)
+	for _, sql := range []string{
+		"DROP DATABASE IF EXISTS orb_e2e_rls WITH (FORCE)",
+		"DROP ROLE IF EXISTS orb_e2e_rls_app",
+	} {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Errorf("%s: %v", sql, err)
+		}
 	}
 }
