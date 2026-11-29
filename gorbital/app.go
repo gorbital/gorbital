@@ -158,6 +158,10 @@ func newBase(ctx context.Context, cfg Config, o options) (*App, error) {
 		if err := a.setScope(o.scope, o.scopeAuth, "set with gorbital.WithScope"); err != nil {
 			return nil, fmt.Errorf("gorbital: %w", err)
 		}
+	} else if err := o.scope.validateColumn(); err != nil {
+		// WithScopeWords: only the column is new enough to refuse; the
+		// words were never checked without an authorizer.
+		return nil, fmt.Errorf("gorbital: set with gorbital.WithScopeWords: %w", err)
 	}
 
 	var err error
@@ -575,7 +579,7 @@ func (a *App) warnDatabase(ctx context.Context, pool *pgxpool.Pool) {
 	} else if state.Pending > 0 {
 		a.logger.WarnContext(ctx, "the database has pending migrations: run the migrate command", "pending", state.Pending, "current", state.Current, "latest", state.Latest)
 	}
-	warnings, err := rowLevelSecurityWarnings(ctx, pool)
+	warnings, _, err := rowLevelSecurity(ctx, pool, a.o.scope, a.scope)
 	if err != nil {
 		a.logger.WarnContext(ctx, "couldn't check row-level security", slog.Any("error", err))
 	}
@@ -827,28 +831,43 @@ func (a *App) Close(ctx context.Context) error { return a.cleanup.Close(ctx) }
 // row-level security by design (ADR-0061).
 var rlsLeftOut = []string{"org_invitations", "org_members"}
 
-// rowLevelSecurityWarnings returns one line per problem with row-level
-// security, or none when it is off or sound.
-func rowLevelSecurityWarnings(ctx context.Context, db postgres.DBTX) ([]string, error) {
-	r, err := postgres.CheckRowLevelSecurity(ctx, db)
-	if err != nil || !r.On() {
-		return nil, err
+// rowLevelSecurity returns one line per problem with row-level security,
+// none when it is off or sound, and the tenant tables without it whether
+// or not it is on. scopes are the app's scope as it said it (WithScope,
+// WithScopeWords) and, once modules have run, as one set it: their Column,
+// besides org_id, marks the tables the policies should cover. At startup
+// and in migrate --status only the first is known, which is where orb new
+// writes the column.
+func rowLevelSecurity(ctx context.Context, db postgres.DBTX, scopes ...Scope) (warnings, unprotected []string, err error) {
+	name, columns := DefaultScopeName, []string(nil)
+	for _, s := range scopes {
+		if s.Column != "" && s.Column != "org_id" && !slices.Contains(columns, s.Column) {
+			columns = append(columns, s.Column)
+		}
+		if s.Name != "" && name == DefaultScopeName {
+			name = s.Name
+		}
 	}
-	var warnings []string
+	r, err := postgres.CheckRowLevelSecurityFor(ctx, db, columns...)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, table := range r.Unprotected {
+		if !slices.Contains(rlsLeftOut, table) {
+			unprotected = append(unprotected, table)
+		}
+	}
+	if !r.On() {
+		return nil, unprotected, nil
+	}
 	if r.Bypasses {
 		warnings = append(warnings, fmt.Sprintf("row-level security is on, but the database role %s is a superuser or has BYPASSRLS, so no policy applies to it; connect as a role without either (docs/guides/row-level-security.md)", r.Role))
 	}
 	if len(r.NotForced) > 0 {
 		warnings = append(warnings, "row-level security isn't forced on "+strings.Join(r.NotForced, ", ")+", so its policies don't limit the tables' owner; run ALTER TABLE … FORCE ROW LEVEL SECURITY")
 	}
-	var unprotected []string
-	for _, table := range r.Unprotected {
-		if !slices.Contains(rlsLeftOut, table) {
-			unprotected = append(unprotected, table)
-		}
-	}
 	if len(unprotected) > 0 {
-		warnings = append(warnings, "organisation tables without row-level security: "+strings.Join(unprotected, ", ")+"; add the org_isolation policy in a migration (docs/guides/row-level-security.md)")
+		warnings = append(warnings, name+" tables without row-level security: "+strings.Join(unprotected, ", ")+"; add the org_isolation policy in a migration (docs/guides/row-level-security.md)")
 	}
-	return warnings, nil
+	return warnings, unprotected, nil
 }

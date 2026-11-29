@@ -4,6 +4,33 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Upgrading to the next release
+
+Not released yet: this is what `main` holds. The next release is a minor version, because it adds API.
+
+### The scope column in row-level security checks
+
+An app with a named scope (`orb new --scope merchant`) keeps its tenant's ID in its own column, such as `merchant_id`, and the row-level security checks didn't know it: a `merchant_id` table without a policy went unreported. Tell them the column with the new `gorbital.Scope.Column` ([ADR-0094](../adr/0094-row-level-security-checks-know-the-scope-column.md)): add `Column: "merchant_id",` (your column) to the `gorbital.Scope` in the `gorbital.WithScopeWords` call in `cmd/api/main.go`, which `orb upgrade` does when you haven't edited the call. A `--scope custom` app leaves it empty unless its own row-level security leaves the membership table out: that table holds the column too and must have no policy.
+
+With it, `orb doctor` names the tenant tables the policies never reached, and once any table has row-level security the app warns at startup about one without it. Organisation apps change nothing: `org_id` always counts.
+
+### pgx v5.12.0
+
+The library now requires pgx v5.12.0, a security release (see the [CHANGELOG](../../CHANGELOG.md)), and goose v3.30.2. `go get` brings both. An app that implements `pgx.BatchResults` itself, a test mock included, must add the new `Tx` method, or it stops compiling. An app that sends batches with `QueryExecModeSimpleProtocol`, or relies on `require_auth` or `channel_binding=require` without `sslmode=verify-full`, was exposed before this version and should upgrade.
+
+### The bearer scheme's description in the OpenAPI document
+
+The `bearer` security scheme's description named `POST /v1/auth/login` and `POST /v1/auth/api-keys` in every app, including apps that serve neither route. It now names only the routes the app serves. An app that serves both keeps the same text. Two kinds of app get a new description:
+
+- one whose sign-in leaves `MethodAPIKeys` out of `authhttp.Methods`, which is what `orb new --auth basic` writes;
+- one that doesn't use the library's sign-in: an app made with `orb new --auth none`, or one with an authenticator of its own.
+
+In such an app, `TestOpenAPIIsCurrent` fails after `go get`, because `api/openapi.json` no longer matches. Write the files again and commit them:
+
+```bash
+go run ./cmd/api openapi --dir api
+```
+
 ## Upgrading to v0.3.6
 
 **A security release: upgrade every app.** It fixes or documents what the [internal review of the v0.3 diff](../security/2026-11-v0.3-internal-review.md) found. Nothing in the library's API changes, and the library adds no migration. Most apps need only the library:

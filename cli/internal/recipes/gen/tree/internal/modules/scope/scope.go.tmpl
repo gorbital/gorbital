@@ -43,6 +43,11 @@ func Scope() gorbital.Scope {
 		Name:         "⟦.Profile.Vocabulary.Name⟧",
 		PathParam:    "⟦.Profile.Vocabulary.PathParam⟧",
 		NotFoundCode: "⟦.Profile.Vocabulary.NotFoundCode⟧",
+		// Column is left empty: ⟦.Profile.ScopeMembersTable⟧ holds ⟦.Profile.Vocabulary.Column⟧ too, and is
+		// read before any ⟦.Profile.Vocabulary.Name⟧ is known, so it must have no
+		// isolation policy. Set Column to ⟦.Profile.Vocabulary.Column⟧ only once your
+		// row-level security leaves that table out, or the start-up check
+		// will tell you to add one (ADR-0094).
 		ValidID:      ValidID,
 		Roles: []gorbital.ScopeRole{
 ⟦- range .Profile.Vocabulary.ScopeRoles⟧

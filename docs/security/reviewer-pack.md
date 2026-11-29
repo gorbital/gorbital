@@ -31,11 +31,11 @@ The earlier reviews' code findings are fixed with a regression test, and their d
 | ID | What | Where it is written up |
 |---|---|---|
 | GUARD-2 | Nothing pins the set of public routes, so a route that becomes public does so silently | [v0.2 review](2026-09-v0.2-internal-review.md) |
-| AUTH-1 | An `AfterLogin` hook that ignores its context outlives the 5 s budget | [v0.2 review](2026-09-v0.2-internal-review.md) |
+| AUTH-1 | An `AfterLogin` hook that ignores its context outlives the 5 s budget, and an `OnRegister` hook slower than 300 ms reveals which addresses have accounts | [v0.2 review](2026-09-v0.2-internal-review.md); both documented in the [hooks guide](../guides/sign-in-hooks.md#security-rules) since 2026-11-29, behaviour unchanged |
 | JWT-3 | Bearer tokens from other issuers: no `typ` or token-type check, and a non-default `AudienceClaim` leaves `aud` unchecked | [v0.2 review](2026-09-v0.2-internal-review.md), documented in v0.3.5 |
 | WEBHOOK-1 | Replay inside the tolerance window is possible by design | [v0.2 review](2026-09-v0.2-internal-review.md) |
 | DEV-1 | `kill -9 orb dev` on macOS can leave the tunnel running | [v0.2 review](2026-09-v0.2-internal-review.md) |
-| CLI-3 | `gorbital.lock` records the library's hash, not an ejected copy's, so an edited ejected module is invisible to `orb doctor` | [v0.2 review](2026-09-v0.2-internal-review.md) |
+| CLI-3 | `gorbital.lock` records the library's hash, not an ejected copy's, so an edited ejected module is invisible to `orb doctor` | [v0.2 review](2026-09-v0.2-internal-review.md); `orb doctor --security` (v0.3.0) re-hashes the recorded version, which catches an edited hash but not an edited version and hash; the [guide](../guides/the-code-in-your-repo.md#orb-doctor---security) says to put `gorbital.lock` under `CODEOWNERS` (2026-11-29) |
 | Named-scope tables at start-up | In an app with a named scope (`orb new --scope merchant`), the start-up check for tables without row-level security looks at `org_id` only, so a `merchant_id` table without a policy isn't reported. `orb add rls` itself covers those tables | [Row-level security](../guides/row-level-security.md#the-database-role) |
 | Log redaction | The jobs log handler checks a value's rendering and then lets the inner handler render it again; a value whose rendering changes between the two could show an address | `modules/jobs/redact_log.go`, threat model row 19 |
 | AUTH-3 | Turning a sign-in method off leaves its rows and some of its effects: with TOTP off, a user who enrolled can't finish signing in, and a `platform_admin` gets `mfa_required` on `/ops`. Documented, not changed | [v0.3 review](2026-11-v0.3-internal-review.md), [Configuring sign-in](../guides/configuring-sign-in.md) |

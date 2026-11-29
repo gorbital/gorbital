@@ -459,6 +459,10 @@ func (d *doctor) database(ctx context.Context, env []string) {
 		Pending       int    `json:"pending"`
 		// Problems with row-level security, from apps since ADR-0061.
 		RowLevelSecurity []string `json:"row_level_security"`
+		// Tenant tables without row-level security, whether or not it is
+		// on anywhere, from apps on gorbital.Main since the release after
+		// v0.3.6 (ADR-0094).
+		UnprotectedTables []string `json:"unprotected_tables"`
 	}
 	if jsonErr := json.Unmarshal([]byte(out), &s); err != nil || jsonErr != nil {
 		d.add(doctorWarn, "database", "couldn't read the migration status: "+firstLine(cmp.Or(errOut, errString(err), errString(jsonErr))), "check that the app builds; apps from early development builds get migrate --status with orb upgrade")
@@ -480,6 +484,15 @@ func (d *doctor) database(ctx context.Context, env []string) {
 	}
 	for _, problem := range s.RowLevelSecurity {
 		d.add(doctorWarn, "row-level security", firstLine(problem), "see docs/guides/row-level-security.md")
+	}
+	// The app turned row-level security on (orb add rls), but no table has
+	// it, so the status has no problem to report: a named scope's tables
+	// under orb up to v0.3.5, whose policy file picked tables by org_id.
+	// With migrations pending, the one orb add rls wrote may not have run
+	// yet, and the pending warning already says what to do.
+	if lock, err := readLock(d.dir); err == nil && lock.Inputs.RLS && s.Pending == 0 && len(s.RowLevelSecurity) == 0 && len(s.UnprotectedTables) > 0 {
+		d.add(doctorWarn, "row-level security", "gorbital.lock records it as on, but no table has it, so "+strings.Join(s.UnprotectedTables, ", ")+" hold tenants' rows without a policy",
+			"apply db/row_level_security.sql in a new migration, as docs/guides/upgrade-notes.md describes")
 	}
 }
 

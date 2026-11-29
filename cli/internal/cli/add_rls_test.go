@@ -177,6 +177,54 @@ func TestDoctorReportsRowLevelSecurity(t *testing.T) {
 	}
 }
 
+// TestDoctorReportsTablesTheRowLevelSecurityNeverReached: an app that ran
+// orb add rls (rls: true) but whose tables have no row-level security, as a
+// named scope's did after orb up to v0.3.5, is told which tables hold
+// tenants' rows without a policy; an app that never turned it on isn't.
+func TestDoctorReportsTablesTheRowLevelSecurityNeverReached(t *testing.T) {
+	const status = `{"current":9,"latest":9,"pending":0,"unprotected_tables":["projects"]}`
+	t.Run("rls on", func(t *testing.T) {
+		newGitApp(t, "--auth", "basic", "--scope", "merchant")
+		l, _ := readLock(".")
+		l.Inputs.RLS = true
+		b, _ := l.encode()
+		writeFile(t, lockPath, string(b))
+		writeFile(t, ".env", readFile(t, ".env.example"))
+		fakeDoctorCommands(t, status)
+		res := doctorRun(t, 0)
+		if c := check(res, "row-level security"); c.Status != doctorWarn || !strings.Contains(c.Detail, "projects") || !strings.Contains(c.Fix, "upgrade-notes.md") {
+			t.Errorf("row-level security check = %+v", c)
+		}
+	})
+	t.Run("its migration not run yet", func(t *testing.T) {
+		// orb add rls writes the migration; until it runs, no table has
+		// row-level security, and a new migration would be a duplicate.
+		newGitApp(t, "--auth", "basic", "--scope", "organisation")
+		l, _ := readLock(".")
+		l.Inputs.RLS = true
+		b, _ := l.encode()
+		writeFile(t, lockPath, string(b))
+		writeFile(t, ".env", readFile(t, ".env.example"))
+		fakeDoctorCommands(t, `{"current":9,"latest":10,"pending":1,"unprotected_tables":["projects"]}`)
+		res := doctorRun(t, 0)
+		if c := check(res, "row-level security"); c.Status != "" {
+			t.Errorf("row-level security check with its migration pending = %+v", c)
+		}
+		if c := check(res, "database"); c.Status != doctorWarn || !strings.Contains(c.Detail, "pending") {
+			t.Errorf("database check = %+v, want the pending migration", c)
+		}
+	})
+	t.Run("rls off", func(t *testing.T) {
+		newGitApp(t, "--auth", "basic", "--scope", "merchant")
+		writeFile(t, ".env", readFile(t, ".env.example"))
+		fakeDoctorCommands(t, status)
+		res := doctorRun(t, 0)
+		if c := check(res, "row-level security"); c.Status != "" {
+			t.Errorf("row-level security check in an app without it = %+v", c)
+		}
+	})
+}
+
 // TestAddRLSRefusesAPolicyWithoutTheTenantColumn: in an app whose named
 // scope keeps its tenant in merchant_id, a db/row_level_security.sql that
 // picks tables by org_id alone, as orb up to v0.3.5 wrote it, would leave
