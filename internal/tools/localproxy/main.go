@@ -64,7 +64,7 @@ func run(root, version, out, rev string) error {
 		}
 		root = strings.TrimSpace(string(top))
 	}
-	commit, err := exec.Command("git", "-C", root, "show", "-s", "--format=%H %cI", rev).Output()
+	commit, err := exec.Command("git", "-C", root, "show", "-s", "--format=%H %cI", "--end-of-options", rev).Output() //nolint:gosec // git, on the -rev the person running it gave
 	if err != nil {
 		return fmt.Errorf("read commit %s: %w", rev, err)
 	}
@@ -86,7 +86,7 @@ func run(root, version, out, rev string) error {
 		return err
 	}
 	defer os.RemoveAll(tree)
-	archive := exec.Command("sh", "-c", `git -C "$1" archive --format=tar "$2" | tar -x -C "$3"`, "sh", root, fields[0], tree)
+	archive := exec.Command("sh", "-c", `git -C "$1" archive --format=tar "$2" | tar -x -C "$3"`, "sh", root, fields[0], tree) //nolint:gosec // fixed script; the values are arguments, not code
 	archive.Stderr = os.Stderr
 	if err := archive.Run(); err != nil {
 		return fmt.Errorf("extract %.12s: %w", fields[0], err)
@@ -105,7 +105,7 @@ func run(root, version, out, rev string) error {
 // the composition module and the CLI. It reads the commit, not the working
 // tree.
 func releasedModules(root, commit string) ([]string, error) {
-	files, err := exec.Command("git", "-C", root, "ls-tree", "-r", "--name-only", commit).Output()
+	files, err := exec.Command("git", "-C", root, "ls-tree", "-r", "--name-only", commit).Output() //nolint:gosec // git, on the commit git resolved
 	if err != nil {
 		return nil, fmt.Errorf("list the files of %.12s: %w", commit, err)
 	}
@@ -123,7 +123,7 @@ func releasedModules(root, commit string) ([]string, error) {
 	slices.Sort(mods)
 	dirs = append(dirs, mods...)
 	for _, dir := range []string{"gorbital", "cli"} {
-		if err := exec.Command("git", "-C", root, "cat-file", "-e", commit+":"+dir+"/go.mod").Run(); err == nil {
+		if err := exec.Command("git", "-C", root, "cat-file", "-e", commit+":"+dir+"/go.mod").Run(); err == nil { //nolint:gosec // git, on the commit git resolved
 			dirs = append(dirs, dir)
 		}
 	}
@@ -133,7 +133,7 @@ func releasedModules(root, commit string) ([]string, error) {
 // serve writes the module in tree's dir at version into the proxy at out:
 // the .info, .mod and .zip files of GOPROXY's protocol.
 func serve(tree string, when time.Time, dir, version, out string) error {
-	gomod, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(dir), "go.mod"))
+	gomod, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(dir), "go.mod")) //nolint:gosec // the repository's own files
 	if err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func serve(tree string, when time.Time, dir, version, out string) error {
 		return err
 	}
 	at := filepath.Join(out, filepath.FromSlash(escaped), "@v")
-	if err := os.MkdirAll(at, 0o755); err != nil {
+	if err := os.MkdirAll(at, 0o755); err != nil { //nolint:gosec // a proxy directory the go command reads
 		return err
 	}
 
@@ -171,7 +171,7 @@ func serve(tree string, when time.Time, dir, version, out string) error {
 		version + ".mod":  gomod,
 		version + ".zip":  z.Bytes(),
 	} {
-		if err := os.WriteFile(filepath.Join(at, name), data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(at, name), data, 0o644); err != nil { //nolint:gosec // a proxy directory the go command reads
 			return err
 		}
 	}
