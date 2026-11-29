@@ -4,6 +4,23 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Upgrading to the next release
+
+*Not released yet: what `main` holds for the release after v0.3.6.*
+
+### The bearer scheme's description in the OpenAPI document
+
+The `bearer` security scheme's description named `POST /v1/auth/login` and `POST /v1/auth/api-keys` in every app, including apps that serve neither route. It now names only the routes the app serves. An app that serves both keeps the same text. Two kinds of app get a new description:
+
+- one whose sign-in leaves `MethodAPIKeys` out of `authhttp.Methods`, which is what `orb new --auth basic` writes;
+- one that signs in with an authenticator other than the library's.
+
+In such an app, `TestOpenAPIIsCurrent` fails after `go get`, because `api/openapi.json` no longer matches. Write the files again and commit them:
+
+```bash
+go run ./cmd/api openapi --dir api
+```
+
 ## Upgrading to v0.3.6
 
 **A security release: upgrade every app.** It fixes or documents what the [internal review of the v0.3 diff](../security/2026-11-v0.3-internal-review.md) found. Nothing in the library's API changes, and the library adds no migration. Most apps need only the library:

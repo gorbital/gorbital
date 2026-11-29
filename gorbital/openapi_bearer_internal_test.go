@@ -1,7 +1,9 @@
 package gorbital
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -46,5 +48,26 @@ func TestBearerDescriptionWithoutAScheme(t *testing.T) {
 	describeBearer(api) // must not panic
 	if _, ok := api.OpenAPI().Components.SecuritySchemes[openapi.BearerScheme]; ok {
 		t.Error("describeBearer added a bearer scheme the API didn't declare")
+	}
+}
+
+// TestExportedDocumentDescribesTheBearerRoutesItServes: the document
+// orb and api/openapi.json are written from runs describeBearer, so an app
+// that serves neither login nor API keys doesn't name them.
+func TestExportedDocumentDescribesTheBearerRoutesItServes(t *testing.T) {
+	var buf bytes.Buffer
+	if err := writeOpenAPI(&buf, options{name: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			SecuritySchemes map[string]struct{ Description string } `json:"securitySchemes"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Components.SecuritySchemes[openapi.BearerScheme].Description; got != bearerOtherDescription {
+		t.Errorf("bearer description = %q, want %q", got, bearerOtherDescription)
 	}
 }
