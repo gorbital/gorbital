@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0
 
 ## Unreleased
 
+The next release from `main` is a minor version: it adds API.
+
+### Added
+
+- **`gorbital.Scope.Column`**: the column an app's own tenant tables hold the scope ID in, such as `merchant_id`. The row-level security checks at startup and in `migrate --status` count a table with it `NOT NULL`, as well as one with `org_id`, as a table the policies should cover. Empty keeps `org_id` only. `orb new --scope <name>` sets it in `gorbital.WithScopeWords`; `--scope custom` leaves it empty, because its membership table holds the column and must have no policy ([ADR-0094](docs/adr/0094-row-level-security-checks-know-the-scope-column.md)).
+- **`postgres.CheckRowLevelSecurityFor(ctx, db, columns...)`**: `CheckRowLevelSecurity` that also counts tables with one of `columns` as tenant tables, so `Unprotected` lists them when their row-level security is off.
+
 ### Changed
 
 - **goose v3.30.2** in every module that runs migrations, the golden apps and the templates `orb new` writes. v3.28.0 required `github.com/pierrec/lz4/v4` v4.1.29, which its author retracted ("Reader.WriteTo silently drops data after a partial Read"), so `gorbital.dev/modules/postgres` and the nine modules and the composition module that require it named a retracted version in their module graph. No gorbital package imports lz4: nothing was built with it. With goose come newer indirect dependencies (`golang.org/x/text` v0.44.0, `golang.org/x/sync` v0.25.0, gRPC v1.85.0 among them).
@@ -13,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0
 
 ### Fixed
 
+- **Nothing warned about a named scope's tables without row-level security.** The startup warning, `migrate --status` and `orb doctor` counted only tables with `org_id NOT NULL` as tenant tables, so in an app created with `orb new --scope merchant` a `merchant_id` table without a policy went unreported, which v0.3.6's notes said. They now also count the column `gorbital.Scope.Column` names, and `migrate --status` lists the tenant tables without row-level security even when no table has it. `orb doctor` warns about those tables in an app whose `gorbital.lock` records `rls: true` and has no migration pending; the startup warning can't, since row-level security is optional and a table without it is then the normal state. Existing apps with a named scope add `Column` themselves: see the [upgrade notes](docs/guides/upgrade-notes.md#the-scope-column-in-row-level-security-checks).
 - **The OpenAPI document of an app without API keys named a route it doesn't serve.** The bearer scheme's description said a token could be "an API key (gbk_…) from POST /v1/auth/api-keys" in every app, though in an app that doesn't serve `MethodAPIKeys` that route answers 404 and keys are refused. The description now names only the login and API key routes the app serves, and an app with both keeps the text it had. `examples/api-basic` (`orb new --auth basic`) is the golden app whose document changes.
 - **The `docs/v0.3-roadmap.md` row for `postgres.WithScope` said new apps use the setting `gorbital.scope_id`**, which the code never did; every app sets `gorbital.org_id`, as ADR-0088 was corrected to say in v0.3.6.
 

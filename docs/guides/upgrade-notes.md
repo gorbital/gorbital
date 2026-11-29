@@ -6,7 +6,13 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 ## Upgrading to the next release
 
-*Not released yet: what `main` holds for the release after v0.3.6.*
+Not released yet: this is what `main` holds. The next release is a minor version, because it adds API.
+
+### The scope column in row-level security checks
+
+An app with a named scope (`orb new --scope merchant`) keeps its tenant's ID in its own column, such as `merchant_id`, and the row-level security checks didn't know it: a `merchant_id` table without a policy went unreported. Tell them the column with the new `gorbital.Scope.Column` ([ADR-0094](../adr/0094-row-level-security-checks-know-the-scope-column.md)): add `Column: "merchant_id",` (your column) to the `gorbital.Scope` in the `gorbital.WithScopeWords` call in `cmd/api/main.go`, which `orb upgrade` does when you haven't edited the call. A `--scope custom` app leaves it empty unless its own row-level security leaves the membership table out: that table holds the column too and must have no policy.
+
+With it, `orb doctor` names the tenant tables the policies never reached, and once any table has row-level security the app warns at startup about one without it. Organisation apps change nothing: `org_id` always counts.
 
 ### pgx v5.12.0
 

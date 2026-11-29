@@ -70,6 +70,13 @@ type Scope struct {
 	// when the roles are the app's own.
 	Roles []ScopeRole
 
+	// Column is the column the app's own tenant tables hold the scope ID
+	// in, such as "merchant_id". The row-level security checks at start-up
+	// and in migrate --status count a table with it NOT NULL, as well as one
+	// with org_id, as a table the policies should cover, and warn when it
+	// has none. Empty counts org_id only, the column of organisation apps.
+	Column string
+
 	// Session carries the scope into the request's database connections,
 	// for row-level security (postgres.WithScope, ADR-0061). Nil leaves
 	// connections unscoped, which is correct only for an app that filters
@@ -136,6 +143,14 @@ func (s Scope) withDefaults() Scope {
 	return s
 }
 
+// validateColumn reports whether Column, when set, is a column name.
+func (s Scope) validateColumn() error {
+	if s.Column != "" && !scopeColumn.MatchString(s.Column) {
+		return fmt.Errorf("scope column %q must be a lowercase snake_case column name, such as merchant_id", s.Column)
+	}
+	return nil
+}
+
 // validate reports what is wrong with the scope, if anything.
 func (s Scope) validate() error {
 	switch {
@@ -145,6 +160,9 @@ func (s Scope) validate() error {
 		return fmt.Errorf("scope path parameter %q must be a letter followed by letters and digits, such as merchantId", s.PathParam)
 	case !problemCode.MatchString(s.NotFoundCode):
 		return fmt.Errorf("scope refusal code %q must be lowercase snake_case, such as merchant_not_found", s.NotFoundCode)
+	}
+	if err := s.validateColumn(); err != nil {
+		return err
 	}
 	for _, r := range s.Roles {
 		if !scopeRoleName.MatchString(r.Name) {
@@ -389,5 +407,6 @@ var (
 	scopeName      = regexp.MustCompile(`^[a-z][a-z]*$`)
 	scopePathParam = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9]*$`)
 	scopeRoleName  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	scopeColumn    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	problemCode    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )

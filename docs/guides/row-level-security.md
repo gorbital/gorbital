@@ -68,21 +68,17 @@ The app checks at startup and logs a warning when row-level security is on and:
 
 - the role is a superuser or has `BYPASSRLS`,
 - a table has row-level security on but not forced,
-- a table with `org_id NOT NULL` has no row-level security.
+- a table with `org_id NOT NULL`, or the scope's own column `NOT NULL` in an app with a named scope, has no row-level security. *Not released yet: `main` only, for the release after v0.3.6.* The app names that column in `gorbital.Scope.Column` (`Column: "merchant_id"` in the `gorbital.WithScopeWords` call `orb new --scope merchant` writes in `cmd/api/main.go`); `postgres.CheckRowLevelSecurityFor` is the same check for code of your own. A `--scope custom` app leaves it empty, since its membership table holds the column and needs no policy ([ADR-0094](../adr/0094-row-level-security-checks-know-the-scope-column.md)). With v0.3.6, list a named scope's tables without row-level security by hand:
 
-The last check looks for `org_id` only. In an app with a named scope, such as `merchant`, a table whose `merchant_id` is `NOT NULL` and has no row-level security is not reported; list those tables after `orb add rls` with this query, which names the app's tables with a `NOT NULL merchant_id` and no row-level security:
+  ```sql
+  SELECT c.relname FROM pg_class c
+  JOIN pg_attribute a ON a.attrelid = c.oid
+  WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+    AND a.attname = 'merchant_id' AND a.attnotnull AND NOT a.attisdropped
+    AND NOT c.relrowsecurity;
+  ```
 
-```sql
-SELECT c.relname FROM pg_class c
-JOIN pg_attribute a ON a.attrelid = c.oid
-WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
-  AND a.attname = 'merchant_id' AND a.attnotnull AND NOT a.attisdropped
-  AND NOT c.relrowsecurity;
-```
-
-Seeing the scope's column in this check needs a new option in the library and is planned for a minor release.
-
-`orb doctor` reports the same, through the app's own `migrate --status --json`: `go run ./cmd/api migrate --status --json`, or `go run ./cmd/migrate --status --json` in a v0.1 app.
+`orb doctor` reports the same, through the app's own `migrate --status --json`: `go run ./cmd/api migrate --status --json`, or `go run ./cmd/migrate --status --json` in a v0.1 app. It also warns when `gorbital.lock` records `rls: true`, no migration is pending and no table has row-level security, naming the tables that hold tenants' rows without a policy: the app's warnings at startup can't, since row-level security is optional and a table without it is then the normal state.
 
 ## Code that works across organisations
 
