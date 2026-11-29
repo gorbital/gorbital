@@ -1,10 +1,16 @@
 name: Release library
 
-# "Run workflow" with a module and a version, BEFORE tagging, runs gorelease
-# against the module's previous tag: it fails when the API changed
-# incompatibly for the version, or the version number doesn't match the
-# change (ADR-0015, ADR-0054). It needs the earlier release and gorbital.dev
-# to be downloadable, so it works from the first public release on.
+# "Run workflow" with a version, BEFORE tagging, runs gorelease for every
+# module the release tags (or one, given as module), each against its
+# previous tag, through scripts/gorelease.sh. A module that requires
+# gorbital.dev or a sibling at the new version can't load it from the
+# module proxy before the tags exist, so the script serves the commit's
+# modules at that version from a local directory (internal/tools/
+# localproxy). It fails when the API changed incompatibly for the version,
+# when the version number doesn't match the change, and, for a patch
+# release, when the API changed at all: v0 lets any release break by Go's
+# rules, and gorelease follows them, but a patch here changes no exported
+# API (ADR-0015, ADR-0054).
 #
 # gorelease runs only then. It refuses a version the module proxy already
 # lists ("version v0.3.4 already exists"), and a pushed tag is on the proxy
@@ -17,16 +23,20 @@ name: Release library
 # with "Run workflow" BEFORE tagging, because a tag cannot be moved once the
 # module proxy has it. "consumer" then builds the tagged module the way
 # somebody who downloads it does, with no replace directives, which is the
-# only check that sees what a consumer sees.
+# only check that sees what a consumer sees. It first waits until the
+# module and the siblings it requires at the version download and verify
+# against sum.golang.org (scripts/wait-for-release.sh): the tags are pushed
+# a few at a time, and the proxy and the checksum database take minutes to
+# learn each one.
 on:
   push:
     tags: ["v*", "modules/**/v*", "gorbital/v*"]
   workflow_dispatch:
     inputs:
       module:
-        description: Module directory. Before tagging, only . (the others require gorbital.dev at the new version, which doesn't exist yet)
+        description: Module directory, such as modules/auth, or all for every module the release tags
         required: true
-        default: "."
+        default: all
       version:
         description: Version to check, such as v1.1.0
         required: true
@@ -64,6 +74,8 @@ jobs:
     # Only after a tag exists: the check downloads the published version.
     if: github.event_name == 'push'
     needs: requirements
+    # The wait for the proxy and the checksum database is up to 45 minutes.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,66 +93,37 @@ jobs:
             *) dir="."; version="$REF_NAME" ;;
           esac
           module=$(sed -n 's/^module //p' "$dir/go.mod")
-          # The proxy may not have the tag for a few seconds after the push.
-          for attempt in 1 2 3 4 5; do
-            if scripts/consumer-check.sh "$module" "$version"; then exit 0; fi
-            echo "attempt $attempt failed; the proxy may still be fetching" >&2
-            sleep 20
-          done
-          echo "$module@$version does not build for a consumer" >&2
-          exit 1
+          scripts/wait-for-release.sh "$dir" "$version"
+          # Everything resolves now, so a failure here is the module's own;
+          # one retry covers a transient network error.
+          scripts/consumer-check.sh "$module" "$version" || {
+            sleep 30
+            scripts/consumer-check.sh "$module" "$version"
+          }
 
   gorelease:
     runs-on: ubuntu-latest
-    # Before the tag exists; see the comment at the top.
+    # Before the tags exist; see the comment at the top.
     if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # every tag, to find the previous release
+          fetch-depth: 0 # every tag, to find each module's previous release
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26.x"
           cache-dependency-path: "**/go.sum"
-      - name: module, version and previous release
+      - name: gorelease
         env:
-          REF_NAME: ${{ github.ref_name }}
           INPUT_MODULE: ${{ inputs.module }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            dir="$INPUT_MODULE"; version="$INPUT_VERSION"
-          else
-            case "$REF_NAME" in
-              modules/*|gorbital/*) dir="${REF_NAME%/v*}"; version="${REF_NAME##*/}" ;;
-              *) dir="."; version="$REF_NAME" ;;
-            esac
-          fi
-          prefix=""
-          if [ "$dir" != "." ]; then prefix="$dir/"; fi
-          test -f "$dir/go.mod" || { echo "no module in $dir"; exit 1; }
-          # The newest earlier release tag of this module, ignoring pre-releases.
-          base=$(git tag --list "${prefix}v*" --sort=-v:refname \
-            | grep -E "^${prefix}v[0-9]+\.[0-9]+\.[0-9]+$" \
-            | grep -v -x "${prefix}${version}" | head -n 1 || true)
-          # Releases before the rename to gorbital.dev have another module path.
-          module=$(sed -n 's/^module //p' "$dir/go.mod")
-          if [ -n "$base" ] && [ "$(git show "$base:${prefix}go.mod" 2>/dev/null | sed -n 's/^module //p')" != "$module" ]; then
-            echo "$base has another module path; checking $version as a first release"
-            base=""
-          fi
-          {
-            echo "MODULE_DIR=$dir"
-            echo "VERSION=$version"
-            echo "BASE=${base##*/}"
-          } >> "$GITHUB_ENV"
-      - name: gorelease
-        working-directory: ${{ env.MODULE_DIR }}
-        run: |
           go install golang.org/x/exp/cmd/gorelease@v0.0.0-20260908205506-85c1c2202aba
-          if [ -z "$BASE" ]; then
-            gorelease -base=none -version="$VERSION"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          if [ "$INPUT_MODULE" = "all" ]; then
+            scripts/gorelease.sh "$INPUT_VERSION"
           else
-            gorelease -base="$BASE" -version="$VERSION"
+            scripts/gorelease.sh "$INPUT_VERSION" "$INPUT_MODULE"
           fi

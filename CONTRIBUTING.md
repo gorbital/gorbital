@@ -69,7 +69,17 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
 
    CI passes on that commit even though the version it names is not published: `orb new --local` and the golden apps replace **every** gorbital module with the checkout, so nothing resolves from the proxy. If a job does fail on `unknown revision`, a `replace` is missing rather than the release being early — add it instead of pushing the tag to make the error go away.
 
-2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow", the module `.` and the version. Its `requirements` job must be green. Its `gorelease` job compares the module you name with its previous release and reports API changes the version number doesn't allow; it runs only from "Run workflow", because once a tag is on the module proxy it refuses the version as already existing. Name the root module only: every other module requires `gorbital.dev` at the new version, which can't be downloaded before the root tag exists, so their `gorelease` fails with `unknown revision` whatever the change. `go run -C internal/tools/apicheck .` with an empty `git diff vPREVIOUS -- api/` is the check for them that a patch release adds no API. Running `scripts/set-requirements.sh v0.3.2 --check` locally proves the same thing, but the workflow leaves a record that the release was checked.
+2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow", the module `all` and the version. Both jobs must be green:
+
+   - `requirements` runs `scripts/set-requirements.sh <version> --check`.
+   - `gorelease` runs `scripts/gorelease.sh <version>`, which compares every module the release tags with its previous release. Modules that require `gorbital.dev` or a sibling at the new version can't download it before the tags exist, so the script serves the commit's modules at that version from a local directory (`internal/tools/localproxy`) and lets everything else come from proxy.golang.org. It fails a module when gorelease does (an incompatible change the version doesn't allow, a version number that doesn't match the change, a diagnostic such as a missing requirement or a retracted dependency) and, for a patch release, on any API change gorelease lists, compatible or not: gorelease follows Go's rule that a v0 module may change its API in any release, but a patch here adds and removes nothing ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)).
+
+   It runs only from "Run workflow": once a tag is on the module proxy, gorelease refuses the version as already existing. Run it locally on the release commit with the same result, after `go install golang.org/x/exp/cmd/gorelease@<the version the workflow pins>`; it takes a few minutes and works in a temporary worktree with its own module cache, so the unreleased versions never reach yours:
+
+   ```bash
+   scripts/gorelease.sh v0.3.2                 # every module
+   scripts/gorelease.sh v0.3.2 modules/auth    # one
+   ```
 
 3. **Create the tags**, which repeats the requirements check and refuses a dirty tree or a commit that isn't on `origin/main`.
 
@@ -80,15 +90,11 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
 
 4. **Watch the workflows.** Each tag push runs `requirements` again and then `consumer`, which does `go get` and `go build` in an empty module with no `replace` directives and no workspace: the only check that sees what a consumer sees. A red `consumer` job means the version is broken for everybody, and the fix is a new version, not a moved tag.
 
-   The first `consumer` runs usually fail anyway, with `unknown revision` or `verifying module: ... 404 Not Found`: they start within minutes of the push, before the module proxy and `sum.golang.org` know the new tags, and the proxy then caches the 404 for up to half an hour. That is not a broken release. Wait until every module resolves, then rerun the failed jobs (`gh run rerun <id> --failed`):
+   A new tag doesn't resolve at once: the module proxy fetches it on first request, `sum.golang.org` answers `unknown revision` until it has, and a module asked for too early can be refused from the proxy's cache for half an hour. So `consumer` first runs `scripts/wait-for-release.sh`, which polls once a minute, for up to 45 minutes, until the module and every sibling it requires at the version download and verify. A job that fails in that step names the modules that never resolved; check that their tags were pushed, then rerun it (`gh run rerun <id> --failed`). The same script answers "is it out yet?" from the repository's root:
 
    ```bash
-   for m in gorbital.dev gorbital.dev/gorbital gorbital.dev/cli $(find modules -name go.mod -not -path '*/testdata/*' | xargs -n1 dirname | sed 's|^|gorbital.dev/|'); do
-     GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$m@v0.3.2" >/dev/null 2>&1 || echo "not yet: $m"
-   done
+   WAIT_MINUTES=0 scripts/wait-for-release.sh gorbital v0.3.2   # once, without waiting
    ```
-
-   Run it from the repository's root; it prints nothing once the proxy has every module.
 
 5. **Publish the GitHub release.** *Release orb* builds and signs the binaries and leaves them on a **draft** release, so the tag is on the proxy while GitHub still shows the previous version as Latest. Nothing publishes it for you.
 

@@ -4,6 +4,13 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
+## Unreleased
+
+### Release process
+
+- **The pre-tag API check covers every module, and holds patch releases to no API change.** *Release library*'s "Run workflow" ran gorelease for the root module only: every other module requires `gorbital.dev` at the version being released, which can't be downloaded before it is tagged, so their runs failed with `unknown revision` and none was ever checked. `scripts/gorelease.sh` now checks all of them, loading the commit's modules at the new version from a local proxy (`internal/tools/localproxy`). gorelease also passed a v0 patch that removed a function, since Go's rules let a v0 module change its API in any release; the script fails a patch on any API change, as [ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md) intends.
+- **The `consumer` job waits for the new tags to resolve** (`scripts/wait-for-release.sh`, up to 45 minutes) instead of failing on its first try, as it did in every release since v0.3.4 while the module proxy and `sum.golang.org` caught up.
+
 ## v0.3.6 (2026-11-28)
 
 ### Security
