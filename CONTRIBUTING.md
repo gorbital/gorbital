@@ -70,7 +70,8 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
    In the same commit, date the release's API on the Methods pages, which mark anything not in a released listing as `vX.Y.Z (unreleased)`: copy `api/*.txt` into `internal/tools/refdocs/since/<version>/`, move `nextVersion` in `internal/tools/refdocs/methods.go` to the next minor, and regenerate.
 
    ```bash
-   mkdir internal/tools/refdocs/since/v0.3.2 && cp api/*.txt internal/tools/refdocs/since/v0.3.2/
+   v=v0.4.0   # the version being released
+   mkdir internal/tools/refdocs/since/$v && cp api/*.txt internal/tools/refdocs/since/$v/
    go run -C internal/tools/refdocs . -methods -write
    (cd internal/tools/refdocs && go test -run TestGoldenPages -update .)
    ```

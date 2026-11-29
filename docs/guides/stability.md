@@ -62,7 +62,7 @@ Before tagging, `.github/workflows/release-library.yml` runs `gorelease` for a m
 
 ## Methods pages: `docs/methods`
 
-The [Methods](../methods/index.md) tab documents the same packages the API listings cover, one page per package, generated from the source by `internal/tools/refdocs`: each identifier's signature, doc comment and `Example` functions, and *Since*, the first release whose listing has it. The listings of each release are frozen in `internal/tools/refdocs/since/<version>/` (copied from `api/` at the release tag), so anything not in them shows `v0.2.0 (unreleased)`.
+The [Methods](../methods/index.md) tab documents the same packages the API listings cover, one page per package, generated from the source by `internal/tools/refdocs`: each identifier's signature, doc comment and `Example` functions, and *Since*, the first release whose listing has it. The listings of each release are frozen in `internal/tools/refdocs/since/<version>/` (copied from `api/` at the release tag), so anything not in them shows the next minor version marked unreleased, such as `v0.5.0 (unreleased)`.
 
 ```bash
 go run -C internal/tools/refdocs . -methods          # check (CI, no database needed)
@@ -72,7 +72,7 @@ go run -C internal/tools/refdocs . -methods -write   # regenerate after changing
 | Output | Means | Do |
 |---|---|---|
 | `<file>:<line>: <pkg>.<Name> has no doc comment` | An exported identifier isn't documented | Write the doc comment |
-| `<file>:<line>: <pkg>.<Name> is new in v0.2.0 (unreleased) and has no Example function` | A function, type or method added since the last release has no `Example` | Add one to the package's `example_test.go` |
+| `<file>:<line>: <pkg>.<Name> is new in v0.5.0 (unreleased) and has no Example function` | A function, type or method added since the last release has no `Example` | Add one to the package's `example_test.go` |
 | `docs/methods/<page>.md: stale` | The page doesn't match the source | Regenerate with `-write` and commit the page |
 | `docs/docs.json: docs/methods/<page>.md isn't in the Methods tab` | A new package has no page in the navigation | Add it to the Core or Modules group |
 
