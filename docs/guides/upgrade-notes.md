@@ -4,9 +4,22 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
-## Upgrading to the next release
+## Upgrading to v0.4.0
 
-Not released yet: this is what `main` holds. The next release is a minor version, because it adds API.
+**A minor release: upgrade every app.** It adds API (`gorbital.Scope.Column` and `postgres.CheckRowLevelSecurityFor`) and removes none, and the library adds no migration. Every module now requires pgx v5.12.0, a security release of the PostgreSQL driver. Most apps need only the library:
+
+```bash
+go get gorbital.dev@v0.4.0 gorbital.dev/gorbital@v0.4.0   # and each gorbital.dev/modules/... your go.mod lists
+go mod tidy
+go install gorbital.dev/cli/cmd/orb@v0.4.0
+```
+
+| If your app | Do this |
+|---|---|
+| Was created with `orb new --scope <name>` other than `organisation` | [Name the scope's column](#the-scope-column-in-row-level-security-checks) in `gorbital.WithScopeWords`, or let `orb upgrade` do it |
+| Implements `pgx.BatchResults` itself, a test mock included | [Add the `Tx` method](#pgx-v5120), or it stops compiling |
+| Leaves `MethodAPIKeys` out of `authhttp.Methods` (`orb new --auth basic`), or doesn't use the library's sign-in (`orb new --auth none`) | [Write `api/` again](#the-bearer-schemes-description-in-the-openapi-document): `TestOpenAPIIsCurrent` fails after `go get` |
+| Is anything else | `go get` and `go mod tidy` |
 
 ### The scope column in row-level security checks
 

@@ -6,8 +6,8 @@ require (
 	github.com/jackc/pgx/v5 v5.12.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
-	gorbital.dev v0.3.6
-	gorbital.dev/modules/postgres v0.3.6
+	gorbital.dev v0.4.0
+	gorbital.dev/modules/postgres v0.4.0
 )
 
 require (
