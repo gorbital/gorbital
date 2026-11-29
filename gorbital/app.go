@@ -158,6 +158,10 @@ func newBase(ctx context.Context, cfg Config, o options) (*App, error) {
 		if err := a.setScope(o.scope, o.scopeAuth, "set with gorbital.WithScope"); err != nil {
 			return nil, fmt.Errorf("gorbital: %w", err)
 		}
+	} else if err := o.scope.validateColumn(); err != nil {
+		// WithScopeWords: only the column is new enough to refuse; the
+		// words were never checked without an authorizer.
+		return nil, fmt.Errorf("gorbital: set with gorbital.WithScopeWords: %w", err)
 	}
 
 	var err error
@@ -830,8 +834,10 @@ var rlsLeftOut = []string{"org_invitations", "org_members"}
 // rowLevelSecurity returns one line per problem with row-level security,
 // none when it is off or sound, and the tenant tables without it whether
 // or not it is on. scopes are the app's scope as it said it (WithScope,
-// WithScopeWords) and as a module set it: their Column, besides org_id,
-// marks the tables the policies should cover.
+// WithScopeWords) and, once modules have run, as one set it: their Column,
+// besides org_id, marks the tables the policies should cover. At startup
+// and in migrate --status only the first is known, which is where orb new
+// writes the column.
 func rowLevelSecurity(ctx context.Context, db postgres.DBTX, scopes ...Scope) (warnings, unprotected []string, err error) {
 	name, columns := DefaultScopeName, []string(nil)
 	for _, s := range scopes {

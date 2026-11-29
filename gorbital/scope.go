@@ -143,6 +143,14 @@ func (s Scope) withDefaults() Scope {
 	return s
 }
 
+// validateColumn reports whether Column, when set, is a column name.
+func (s Scope) validateColumn() error {
+	if s.Column != "" && !scopeColumn.MatchString(s.Column) {
+		return fmt.Errorf("scope column %q must be a lowercase snake_case column name, such as merchant_id", s.Column)
+	}
+	return nil
+}
+
 // validate reports what is wrong with the scope, if anything.
 func (s Scope) validate() error {
 	switch {
@@ -153,8 +161,8 @@ func (s Scope) validate() error {
 	case !problemCode.MatchString(s.NotFoundCode):
 		return fmt.Errorf("scope refusal code %q must be lowercase snake_case, such as merchant_not_found", s.NotFoundCode)
 	}
-	if s.Column != "" && !scopeColumn.MatchString(s.Column) {
-		return fmt.Errorf("scope column %q must be a lowercase snake_case column name, such as merchant_id", s.Column)
+	if err := s.validateColumn(); err != nil {
+		return err
 	}
 	for _, r := range s.Roles {
 		if !scopeRoleName.MatchString(r.Name) {

@@ -196,6 +196,24 @@ func TestDoctorReportsTablesTheRowLevelSecurityNeverReached(t *testing.T) {
 			t.Errorf("row-level security check = %+v", c)
 		}
 	})
+	t.Run("its migration not run yet", func(t *testing.T) {
+		// orb add rls writes the migration; until it runs, no table has
+		// row-level security, and a new migration would be a duplicate.
+		newGitApp(t, "--auth", "basic", "--scope", "organisation")
+		l, _ := readLock(".")
+		l.Inputs.RLS = true
+		b, _ := l.encode()
+		writeFile(t, lockPath, string(b))
+		writeFile(t, ".env", readFile(t, ".env.example"))
+		fakeDoctorCommands(t, `{"current":9,"latest":10,"pending":1,"unprotected_tables":["projects"]}`)
+		res := doctorRun(t, 0)
+		if c := check(res, "row-level security"); c.Status != "" {
+			t.Errorf("row-level security check with its migration pending = %+v", c)
+		}
+		if c := check(res, "database"); c.Status != doctorWarn || !strings.Contains(c.Detail, "pending") {
+			t.Errorf("database check = %+v, want the pending migration", c)
+		}
+	})
 	t.Run("rls off", func(t *testing.T) {
 		newGitApp(t, "--auth", "basic", "--scope", "merchant")
 		writeFile(t, ".env", readFile(t, ".env.example"))

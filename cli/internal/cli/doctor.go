@@ -488,8 +488,10 @@ func (d *doctor) database(ctx context.Context, env []string) {
 	// The app turned row-level security on (orb add rls), but no table has
 	// it, so the status has no problem to report: a named scope's tables
 	// under orb up to v0.3.5, whose policy file picked tables by org_id.
-	if lock, err := readLock(d.dir); err == nil && lock.Inputs.RLS && len(s.RowLevelSecurity) == 0 && len(s.UnprotectedTables) > 0 {
-		d.add(doctorWarn, "row-level security", "gorbital.yaml turns it on, but no table has it, so "+strings.Join(s.UnprotectedTables, ", ")+" hold tenants' rows without a policy",
+	// With migrations pending, the one orb add rls wrote may not have run
+	// yet, and the pending warning already says what to do.
+	if lock, err := readLock(d.dir); err == nil && lock.Inputs.RLS && s.Pending == 0 && len(s.RowLevelSecurity) == 0 && len(s.UnprotectedTables) > 0 {
+		d.add(doctorWarn, "row-level security", "gorbital.lock records it as on, but no table has it, so "+strings.Join(s.UnprotectedTables, ", ")+" hold tenants' rows without a policy",
 			"apply db/row_level_security.sql in a new migration, as docs/guides/upgrade-notes.md describes")
 	}
 }

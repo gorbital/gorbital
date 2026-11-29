@@ -131,3 +131,15 @@ func containsLine(lines []string, s string) bool {
 	}
 	return false
 }
+
+// TestScopeWordsColumnIsValidated: a column given through WithScopeWords,
+// which carries no authorizer and so never reaches setScope, still has to
+// be a column name.
+func TestScopeWordsColumnIsValidated(t *testing.T) {
+	var o options
+	WithScopeWords(Scope{Name: "merchant", Column: "Merchant-ID"}).apply(&o)
+	_, err := newBase(context.Background(), Config{}, o)
+	if err == nil || !strings.Contains(err.Error(), "WithScopeWords") || !strings.Contains(err.Error(), "Merchant-ID") {
+		t.Fatalf("newBase with a bad column = %v, want an error naming WithScopeWords and the column", err)
+	}
+}
