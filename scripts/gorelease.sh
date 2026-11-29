@@ -44,6 +44,7 @@ for dir in "$@"; do
   # outside the repository would find no tag and skip the patch rule.
   while [[ $dir == ./* ]]; do dir=${dir#./}; done
   while [[ $dir == */ && $dir != / ]]; do dir=${dir%/}; done
+  while [[ $dir == *//* ]]; do dir=${dir//\/\//\/}; done
   [[ -z $dir ]] && dir=.
   if [[ $dir == /* || $dir == .. || $dir == ../* || $dir == */../* || $dir == */.. || $dir == */./* || $dir == */. ]]; then
     echo "gorelease.sh: give a module directory relative to the repository root, such as modules/auth, not $dir" >&2
@@ -101,9 +102,23 @@ below() {
 failed=()
 for dir in "${dirs[@]}"; do
   [[ -f "$tmp/tree/$dir/go.mod" ]] || { echo "gorelease.sh: no module in $dir" >&2; failed+=("$dir"); continue; }
+  module=$(sed -n 's/^module //p' "$tmp/tree/$dir/go.mod")
+  # The tags are named after the module path, not after however the
+  # directory was typed (Modules/auth on a case-insensitive disk), so take
+  # the directory, and with it the tag prefix, from the path.
+  case $module in
+    gorbital.dev) canon=. ;;
+    gorbital.dev/*) canon=${module#gorbital.dev/} ;;
+    *) echo "gorelease.sh: $dir holds $module, which this repository doesn't release" >&2; failed+=("$dir"); continue ;;
+  esac
+  if [[ ! -f "$tmp/tree/$canon/go.mod" || "$(sed -n 's/^module //p' "$tmp/tree/$canon/go.mod")" != "$module" ]]; then
+    echo "gorelease.sh: $dir holds $module, which belongs in $canon" >&2
+    failed+=("$dir")
+    continue
+  fi
+  dir=$canon
   prefix=""
   [[ $dir != . ]] && prefix="$dir/"
-  module=$(sed -n 's/^module //p' "$tmp/tree/$dir/go.mod")
 
   # The newest release tag of the module below the version, ignoring
   # pre-releases; releases before the rename to gorbital.dev had another
