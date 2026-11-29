@@ -68,7 +68,7 @@ The app checks at startup and logs a warning when row-level security is on and:
 
 - the role is a superuser or has `BYPASSRLS`,
 - a table has row-level security on but not forced,
-- a table with `org_id NOT NULL`, or the scope's own column `NOT NULL` in an app with a named scope, has no row-level security. *Not released yet: `main` only, for the release after v0.3.6.* The app names that column in `gorbital.Scope.Column` (`Column: "merchant_id"` in the `gorbital.WithScopeWords` call `orb new --scope merchant` writes in `cmd/api/main.go`); `postgres.CheckRowLevelSecurityFor` is the same check for code of your own. A `--scope custom` app leaves it empty, since its membership table holds the column and needs no policy ([ADR-0094](../adr/0094-row-level-security-checks-know-the-scope-column.md)). With v0.3.6, list a named scope's tables without row-level security by hand:
+- a table with `org_id NOT NULL`, or the scope's own column `NOT NULL` in an app with a named scope, has no row-level security. The scope's column counts since v0.4.0: the app names that column in `gorbital.Scope.Column` (`Column: "merchant_id"` in the `gorbital.WithScopeWords` call `orb new --scope merchant` writes in `cmd/api/main.go`); `postgres.CheckRowLevelSecurityFor` is the same check for code of your own. A `--scope custom` app leaves it empty, since its membership table holds the column and needs no policy ([ADR-0094](../adr/0094-row-level-security-checks-know-the-scope-column.md)). On v0.3.6 or earlier, list a named scope's tables without row-level security by hand:
 
   ```sql
   SELECT c.relname FROM pg_class c
