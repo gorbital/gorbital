@@ -4,6 +4,14 @@ What changes for existing apps in each release, and what to do that `orb upgrade
 
 `v0.1.0` is the first public release: apps created with it or later start here, and each later release adds its section above this line. Apps created with a development build of `orb` before `v0.1.0` follow [Before v0.1.0](#before-v010-development-builds).
 
+## Upgrading to the next release
+
+*Not released yet: what `main` holds for the release after v0.3.6.*
+
+### pgx v5.12.0
+
+The library now requires pgx v5.12.0, a security release (see the [CHANGELOG](../../CHANGELOG.md)), and goose v3.30.2. `go get` brings both. An app that implements `pgx.BatchResults` itself, a test mock included, must add the new `Tx` method, or it stops compiling. An app that sends batches with `QueryExecModeSimpleProtocol`, or relies on `require_auth` or `channel_binding=require` without `sslmode=verify-full`, was exposed before this version and should upgrade.
+
 ## Upgrading to v0.3.6
 
 **A security release: upgrade every app.** It fixes or documents what the [internal review of the v0.3 diff](../security/2026-11-v0.3-internal-review.md) found. Nothing in the library's API changes, and the library adds no migration. Most apps need only the library:
