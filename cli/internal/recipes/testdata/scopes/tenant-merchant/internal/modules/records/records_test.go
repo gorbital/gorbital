@@ -2,6 +2,7 @@ package records_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -197,6 +198,35 @@ func TestRecordsAreProtected(t *testing.T) {
 	bob.Get(collection(bobMerchantID)).JSON(t, &bobs)
 	if len(bobs.Items) != 0 {
 		t.Errorf("another merchant's list = %+v, want none", bobs.Items)
+	}
+}
+
+// TestAPIKeysKeepTheirScopes checks two duties of the authorizer that
+// records rely on, which members has and the app's own must have too:
+// a member's API key acts with no more of the role's permissions than the
+// key's scopes, so a read-only key reads and can't write, and only a
+// signed-in user is a member, so a service, the system or an anonymous
+// actor with a member's ID isn't one.
+func TestAPIKeysKeepTheirScopes(t *testing.T) {
+	app := newApp(t)
+	ada := app.As(gorbitaltest.User("usr_ada"))
+	var website apiRecord
+	ada.Post(collection(adaMerchantID), map[string]any{"title": "Website", "note": "Example note"}).JSON(t, &website)
+	item := collection(adaMerchantID) + "/" + website.ID
+
+	readOnly := app.As(gorbitaltest.APIKey("usr_ada", usecase.PermRead))
+	readOnly.Get(collection(adaMerchantID)).AssertStatus(t, http.StatusOK)
+	readOnly.Get(item).AssertStatus(t, http.StatusOK)
+	readOnly.Post(collection(adaMerchantID), map[string]any{"title": "By a key", "note": "Example note"}).AssertProblem(t, http.StatusForbidden, "forbidden")
+	readOnly.Patch(item, map[string]any{"version": 1, "title": "By a key"}).AssertProblem(t, http.StatusForbidden, "forbidden")
+	readOnly.Delete(item).AssertProblem(t, http.StatusForbidden, "forbidden")
+
+	tenancy := members{adaMerchantID + "/usr_ada": "owner"}
+	for _, kind := range []actor.Kind{actor.KindService, actor.KindSystem, actor.KindAnonymous} {
+		ctx := actor.With(context.Background(), actor.Actor{Kind: kind, ID: "usr_ada"})
+		if _, err := tenancy.AuthorizeScope(ctx, adaMerchantID, usecase.PermRead); !errors.Is(err, actor.ErrUnauthenticated) {
+			t.Errorf("an actor of kind %s with a member's ID = %v, want actor.ErrUnauthenticated", kind, err)
+		}
 	}
 }
 

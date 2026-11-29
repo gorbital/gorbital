@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -328,25 +329,50 @@ func TestCodeChecksAreLimitedAcrossCodes(t *testing.T) {
 // measured a median of 2.5 ms for an existing account against 1.0 ms for a
 // missing one without it. Registering hashes the password once or twice,
 // which the race detector slows down, so it gets a longer floor.
+//
+// Padding hides the difference only while every outcome's own work fits
+// inside the floor: on a loaded machine, the race detector's two hashes
+// for an unverified account have taken twice the 1 s floor, and that
+// outcome then stood out by what it did after the floor had passed. So
+// each case first times its outcomes without padding and raises its floor
+// to twice the slowest. When the outcomes are still further apart than the
+// spread allows, as when the machine slows down after that, the case runs
+// again with the floor at twice the slowest run it saw, up to three times.
+// That is sound because an overrun goes away at a higher floor and a
+// difference that shows after the padding doesn't. An outcome that returns
+// before the floor fails at once. The spread allowed between the outcomes
+// stays what it is, whatever the floor and on every attempt.
+//
+// A raised floor would also hide an outcome whose own work outgrew the
+// floor production uses, which padding can't hide there. So each
+// outcome's own work, the median of its unpadded runs, must also stay
+// under a bound tied to DefaultMinResponseTime. Registering hashes
+// passwords, which the race detector slows several times over, so its
+// bound applies only without it.
 func TestAnonymousFlowsTakeTheSameTime(t *testing.T) {
 	ctx := requestCtx()
 	for name, tt := range map[string]struct {
-		floor time.Duration
-		runs  func(f *fixture) []func() error
+		floor  time.Duration
+		spread time.Duration
+		// own is the most an outcome's own work may take; withoutRace
+		// says it holds only when the race detector is off.
+		own         time.Duration
+		withoutRace bool
+		runs        func(f *fixture) []func() error
 	}{
-		"forgot password": {200 * time.Millisecond, func(f *fixture) []func() error {
+		"forgot password": {200 * time.Millisecond, 50 * time.Millisecond, authlib.DefaultMinResponseTime / 2, false, func(f *fixture) []func() error {
 			return []func() error{
 				func() error { return f.svc.RequestPasswordReset(ctx, "ada@example.com") },
 				func() error { return f.svc.RequestPasswordReset(ctx, "nobody@example.com") },
 			}
 		}},
-		"resend": {200 * time.Millisecond, func(f *fixture) []func() error {
+		"resend": {200 * time.Millisecond, 50 * time.Millisecond, authlib.DefaultMinResponseTime / 2, false, func(f *fixture) []func() error {
 			return []func() error{
 				func() error { return f.svc.ResendVerification(ctx, "eve@example.com") },
 				func() error { return f.svc.ResendVerification(ctx, "nobody@example.com") },
 			}
 		}},
-		"register": {time.Second, func(f *fixture) []func() error {
+		"register": {time.Second, 250 * time.Millisecond, authlib.DefaultMinResponseTime, true, func(f *fixture) []func() error {
 			return []func() error{
 				func() error { return f.svc.Register(ctx, "ada@example.com", password) },
 				func() error { return f.svc.Register(ctx, "eve@example.com", password) },
@@ -355,32 +381,90 @@ func TestAnonymousFlowsTakeTheSameTime(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, func(c *authusecase.Config) { c.MinResponseTime = tt.floor })
-			f.signUp(t, "ada@example.com")
-			if err := f.svc.Register(ctx, "eve@example.com", password); err != nil {
+			// The outcomes' own work, without padding (newFixture's
+			// MinResponseTime is -1).
+			unpadded := newFixture(t)
+			unpadded.signUp(t, "ada@example.com")
+			if err := unpadded.svc.Register(ctx, "eve@example.com", password); err != nil {
 				t.Fatal(err)
 			}
-			var medians []time.Duration
-			for _, run := range tt.runs(f) {
-				var d []time.Duration
-				for range 3 {
-					f.clock.advance(authlib.CodeResendInterval)
-					start := time.Now()
-					if err := run(); err != nil {
-						t.Fatal(err)
-					}
-					d = append(d, time.Since(start))
-				}
-				slices.Sort(d)
-				medians = append(medians, d[1])
+			var work, own time.Duration
+			for _, d := range anonymousRuns(t, unpadded, tt.runs(unpadded)) {
+				work = max(work, slices.Max(d))
+				own = max(own, d[1])
 			}
-			// Every outcome waits for the floor; what remains is scheduling
-			// noise.
-			if lo, hi := slices.Min(medians), slices.Max(medians); lo < tt.floor || hi-lo > tt.floor/4 {
-				t.Errorf("medians %v, want each at least %v and within %v of each other", medians, tt.floor, tt.floor/4)
+			t.Logf("slowest outcome without padding %v, slowest median %v", work, own)
+			if (!tt.withoutRace || !raceDetector()) && own > tt.own {
+				t.Fatalf("an outcome's own work takes %v (median), more than %v: padding to DefaultMinResponseTime can't hide it", own, tt.own)
+			}
+			floor := max(tt.floor, 2*work)
+
+			var attempts []string
+			for attempt := 1; ; attempt++ {
+				f := newFixture(t, func(c *authusecase.Config) { c.MinResponseTime = floor })
+				f.signUp(t, "ada@example.com")
+				if err := f.svc.Register(ctx, "eve@example.com", password); err != nil {
+					t.Fatal(err)
+				}
+				var medians []time.Duration
+				var slowest time.Duration
+				for _, d := range anonymousRuns(t, f, tt.runs(f)) {
+					medians = append(medians, d[1])
+					slowest = max(slowest, slices.Max(d))
+				}
+				attempts = append(attempts, fmt.Sprintf("floor %v: medians %v", floor, medians))
+				// Every outcome waits for the floor; what remains is
+				// scheduling noise.
+				lo, hi := slices.Min(medians), slices.Max(medians)
+				if lo < floor {
+					t.Fatalf("medians %v, want each at least the floor, %v", medians, floor)
+				}
+				if hi-lo <= tt.spread {
+					return
+				}
+				if attempt == 3 {
+					t.Fatalf("medians more than %v apart at every floor tried:\n%s", tt.spread, strings.Join(attempts, "\n"))
+				}
+				floor = 2 * slowest
+				t.Logf("%s, more than %v apart: trying again with the floor at %v", attempts[len(attempts)-1], tt.spread, floor)
 			}
 		})
 	}
+}
+
+// raceDetector reports whether the test binary was built with -race.
+func raceDetector() bool {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return false
+	}
+	for _, s := range info.Settings {
+		if s.Key == "-race" {
+			return s.Value == "true"
+		}
+	}
+	return false
+}
+
+// anonymousRuns runs each of runs three times on f, a code's resend
+// interval apart, and returns how long each run took, sorted.
+func anonymousRuns(t *testing.T, f *fixture, runs []func() error) [][]time.Duration {
+	t.Helper()
+	var all [][]time.Duration
+	for _, run := range runs {
+		var d []time.Duration
+		for range 3 {
+			f.clock.advance(authlib.CodeResendInterval)
+			start := time.Now()
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			d = append(d, time.Since(start))
+		}
+		slices.Sort(d)
+		all = append(all, d)
+	}
+	return all
 }
 
 func TestLoginErrorsAreUniform(t *testing.T) {

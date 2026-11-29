@@ -2,6 +2,7 @@ package ⟦.Package⟧_test⟦$t := .Title⟧⟦$e := .FirstEnum⟧⟦$u := .Fir
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -203,6 +204,35 @@ func Test⟦.Plural⟧AreProtected(t *testing.T) {
 	bob.Get(collection(bob⟦.ScopeParamField⟧)).JSON(t, &bobs)
 	if len(bobs.Items) != 0 {
 		t.Errorf("another ⟦.ScopeName⟧'s list = %+v, want none", bobs.Items)
+	}
+}
+
+// TestAPIKeysKeepTheirScopes checks two duties of the authorizer that
+// ⟦.PluralHuman⟧ rely on, which members has and the app's own must have too:
+// a member's API key acts with no more of the role's permissions than the
+// key's scopes, so a read-only key reads and can't write, and only a
+// signed-in user is a member, so a service, the system or an anonymous
+// actor with a member's ID isn't one.
+func TestAPIKeysKeepTheirScopes(t *testing.T) {
+	app := newApp(t)
+	ada := app.As(gorbitaltest.User("usr_ada"))
+	var website api⟦.Ident⟧
+	ada.Post(collection(ada⟦.ScopeParamField⟧), map[string]any{⟦.BodyFields "Website"⟧}).JSON(t, &website)
+	item := collection(ada⟦.ScopeParamField⟧) + "/" + website.ID
+
+	readOnly := app.As(gorbitaltest.APIKey("usr_ada", usecase.PermRead))
+	readOnly.Get(collection(ada⟦.ScopeParamField⟧)).AssertStatus(t, http.StatusOK)
+	readOnly.Get(item).AssertStatus(t, http.StatusOK)
+	readOnly.Post(collection(ada⟦.ScopeParamField⟧), map[string]any{⟦.BodyFields "By a key"⟧}).AssertProblem(t, http.StatusForbidden, "forbidden")
+	readOnly.Patch(item, map[string]any{"version": 1, ⟦quote $t.Name⟧: "By a key"}).AssertProblem(t, http.StatusForbidden, "forbidden")
+	readOnly.Delete(item).AssertProblem(t, http.StatusForbidden, "forbidden")
+
+	tenancy := members{ada⟦.ScopeParamField⟧ + "/usr_ada": ⟦quote (index .Vocabulary.Roles 0)⟧}
+	for _, kind := range []actor.Kind{actor.KindService, actor.KindSystem, actor.KindAnonymous} {
+		ctx := actor.With(context.Background(), actor.Actor{Kind: kind, ID: "usr_ada"})
+		if _, err := tenancy.AuthorizeScope(ctx, ada⟦.ScopeParamField⟧, usecase.PermRead); !errors.Is(err, actor.ErrUnauthenticated) {
+			t.Errorf("an actor of kind %s with a member's ID = %v, want actor.ErrUnauthenticated", kind, err)
+		}
 	}
 }
 

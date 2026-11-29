@@ -18,9 +18,16 @@ import (
 )
 
 const (
-	fakeBucket = "media"
-	fakeSecret = "fake-secret-key-0123456789abcdefghijkl"
-	listed     = storage.MaxListLimit + 500 // more than a page may hold
+	fakeBucket    = "media"
+	fakeAccessKey = "FAKEACCESSKEY"
+	fakeSecret    = "fake-secret-key-0123456789abcdefghijkl"
+	listed        = storage.MaxListLimit + 500 // more than a page may hold
+
+	// The fake refuses every request signed with these access keys, as S3
+	// refuses a key it doesn't know and a request signed with the wrong
+	// secret.
+	unknownAccessKey = "UNKNOWNACCESSKEY"
+	wrongSecretKey   = "WRONGSECRETKEY"
 )
 
 // fakeS3 answers the few S3 requests these tests make, in memory, and
@@ -43,6 +50,14 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodHead {
 			fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>%s from the service</Message><BucketName>%s</BucketName><Key>%s</Key><RequestId>REQ1</RequestId></Error>`, code, code, bucket, key)
 		}
+	}
+	switch credential(r) {
+	case unknownAccessKey:
+		fail(http.StatusForbidden, "InvalidAccessKeyId")
+		return
+	case wrongSecretKey:
+		fail(http.StatusForbidden, "SignatureDoesNotMatch")
+		return
 	}
 	switch {
 	case bucket != fakeBucket:
@@ -67,6 +82,13 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// credential returns the access key a request is signed with.
+func credential(r *http.Request) string {
+	_, cred, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+	key, _, _ := strings.Cut(cred, "/")
+	return key
+}
+
 func (f *fakeS3) seen() []*http.Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -81,11 +103,17 @@ func (f *fakeS3) reset() {
 
 func newFakeStore(t *testing.T, bucket string) (*s3.Store, *fakeS3) {
 	t.Helper()
+	return newFakeStoreWithKey(t, bucket, fakeAccessKey)
+}
+
+// newFakeStoreWithKey is newFakeStore signing with accessKey.
+func newFakeStoreWithKey(t *testing.T, bucket, accessKey string) (*s3.Store, *fakeS3) {
+	t.Helper()
 	fake := &fakeS3{}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	s, err := s3.New(s3.Config{Driver: "minio", Endpoint: strings.TrimPrefix(srv.URL, "http://"), Region: "us-east-1", Bucket: bucket,
-		AccessKey: "FAKEACCESSKEY", SecretKey: config.NewSecret(fakeSecret), PathStyle: true})
+		AccessKey: accessKey, SecretKey: config.NewSecret(fakeSecret), PathStyle: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,5 +261,41 @@ func TestSignedURLRefusesOtherMethodsAndBoundsExpiry(t *testing.T) {
 	}
 	if got := fake.seen(); len(got) != 0 {
 		t.Errorf("signing sent %d requests, want none", len(got))
+	}
+}
+
+// TestRefusedCredentialsAreUnavailable checks that a store whose access key
+// the service doesn't know (InvalidAccessKeyId), or whose secret key is
+// wrong (SignatureDoesNotMatch), reports storage.ErrUnavailable, as a
+// missing bucket does, not an unclassified driver error, and that the
+// secret key appears in none of the errors. These are the operations whose
+// error carries the service's code: Stat and Ping send HEAD, whose answer
+// has no body, and Get's error comes back as minio reads the status, so
+// for them the code is never seen.
+func TestRefusedCredentialsAreUnavailable(t *testing.T) {
+	ctx := context.Background()
+	for code, accessKey := range map[string]string{"InvalidAccessKeyId": unknownAccessKey, "SignatureDoesNotMatch": wrongSecretKey} {
+		s, fake := newFakeStoreWithKey(t, fakeBucket, accessKey)
+		for name, op := range map[string]func() error{
+			"Put": func() error {
+				_, err := s.Put(ctx, "a.txt", strings.NewReader("x"), 1, storage.PutOptions{})
+				return err
+			},
+			"Delete": func() error { return s.Delete(ctx, "a.txt") },
+			"Copy":   func() error { _, err := s.Copy(ctx, "a.txt", "b.txt"); return err },
+			"List":   func() error { _, err := s.List(ctx, storage.ListOptions{Prefix: "k/"}); return err },
+		} {
+			fake.reset()
+			err := op()
+			if !errors.Is(err, storage.ErrUnavailable) {
+				t.Errorf("%s: %s = %v, want ErrUnavailable", code, name, err)
+			}
+			if err != nil && strings.Contains(err.Error(), fakeSecret) {
+				t.Errorf("%s: %s: the error carries the secret key: %v", code, name, err)
+			}
+			if len(fake.seen()) == 0 {
+				t.Errorf("%s: %s made no request, so the service's refusal wasn't tested", code, name)
+			}
+		}
 	}
 }
