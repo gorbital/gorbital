@@ -4,7 +4,7 @@ Notable changes to the gorbital library, the `orb` CLI and generated apps. The l
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). `v0.1.0` is the first public release. Until `v1.0.0` there is no compatibility promise between minor versions ([ADR-0015](docs/adr/0015-public-api-and-stability-tiers.md)), though the compatibility checks already run; breaking changes are listed here and in the upgrade notes.
 
-## v0.4.0 (2026-11-29)
+## v0.4.0 (2026-11-30)
 
 A minor release, because it adds API: the row-level security checks learn a named scope's column. It also moves every module to pgx v5.12.0, a security release of the PostgreSQL driver, so upgrade every app ([upgrade notes](docs/guides/upgrade-notes.md#upgrading-to-v040)).
 
