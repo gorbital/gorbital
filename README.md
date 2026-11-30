@@ -33,8 +33,8 @@ Your app keeps building if you uninstall `orb`.
 
 ## Status
 
-**`v0.3.6` is the current release**, published on 2026-11-28. It is a security release: upgrade every app
-([upgrade notes](docs/guides/upgrade-notes.md#upgrading-to-v036)). `v0.1.0` was the first public one; everything in the
+**`v0.4.0` is the current release**, published on 2026-11-30. It carries the pgx v5.12.0 security release: upgrade every app
+([upgrade notes](docs/guides/upgrade-notes.md#upgrading-to-v040)). `v0.1.0` was the first public one; everything in the
 [roadmap](docs/roadmap.md) marked done is in the current release, and every change is in the
 [changelog](CHANGELOG.md). **Do not use `v0.3.0`:** it is retracted and does not build outside this repository, and
 `go get` says so.

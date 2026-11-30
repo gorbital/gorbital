@@ -7,23 +7,23 @@ require (
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/riverqueue/river v0.47.0
 	github.com/riverqueue/river/rivertype v0.47.0
-	gorbital.dev v0.3.6
-	gorbital.dev/modules/auditpg v0.3.6
-	gorbital.dev/modules/auth v0.3.6
-	gorbital.dev/modules/devconsole v0.3.6
-	gorbital.dev/modules/flags v0.3.6
-	gorbital.dev/modules/idempotency v0.3.6
-	gorbital.dev/modules/jobs v0.3.6
-	gorbital.dev/modules/mail/resend v0.3.6
-	gorbital.dev/modules/mail/smtp v0.3.6
-	gorbital.dev/modules/mail/suppressionpg v0.3.6
-	gorbital.dev/modules/observability v0.3.6
-	gorbital.dev/modules/openapi v0.3.6
-	gorbital.dev/modules/postgres v0.3.6
-	gorbital.dev/modules/ratelimitpg v0.3.6
-	gorbital.dev/modules/settings v0.3.6
-	gorbital.dev/modules/storage v0.3.6
-	gorbital.dev/modules/telemetry v0.3.6
+	gorbital.dev v0.4.0
+	gorbital.dev/modules/auditpg v0.4.0
+	gorbital.dev/modules/auth v0.4.0
+	gorbital.dev/modules/devconsole v0.4.0
+	gorbital.dev/modules/flags v0.4.0
+	gorbital.dev/modules/idempotency v0.4.0
+	gorbital.dev/modules/jobs v0.4.0
+	gorbital.dev/modules/mail/resend v0.4.0
+	gorbital.dev/modules/mail/smtp v0.4.0
+	gorbital.dev/modules/mail/suppressionpg v0.4.0
+	gorbital.dev/modules/observability v0.4.0
+	gorbital.dev/modules/openapi v0.4.0
+	gorbital.dev/modules/postgres v0.4.0
+	gorbital.dev/modules/ratelimitpg v0.4.0
+	gorbital.dev/modules/settings v0.4.0
+	gorbital.dev/modules/storage v0.4.0
+	gorbital.dev/modules/telemetry v0.4.0
 )
 
 require (
@@ -106,7 +106,7 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261110000943-09e21b237f2c // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gorbital.dev/modules/releases v0.3.6
+	gorbital.dev/modules/releases v0.4.0
 )
 
 replace (

@@ -67,6 +67,17 @@ The mistake to avoid is a module that requires a sibling at an older version. Th
 
    The script also moves the go.mod files that follow the library: the golden apps under `examples/` (`orb new` writes the requirements they name into every app, and `TestGoModMatchesGolden` fails when the two differ) and the `// indirect` `gorbital.dev` requirements of the tools under `internal/tools/`, which `go mod tidy` would otherwise change. `go mod tidy` in those directories should change nothing afterwards; if it does, commit what it changes and say why in the release commit.
 
+   In the same commit, date the release's API on the Methods pages, which mark anything not in a released listing as `vX.Y.Z (unreleased)`: copy `api/*.txt` into `internal/tools/refdocs/since/<version>/`, move `nextVersion` in `internal/tools/refdocs/methods.go` to the next minor, and regenerate.
+
+   ```bash
+   v=v0.4.0   # the version being released
+   mkdir internal/tools/refdocs/since/$v && cp api/*.txt internal/tools/refdocs/since/$v/
+   go run -C internal/tools/refdocs . -methods -write
+   (cd internal/tools/refdocs && go test -run TestGoldenPages -update .)
+   ```
+
+   Also look for text that calls the release's changes unreleased: `git grep -n -e 'Not released yet' -e 'release after v0\.' -- docs README.md` should find nothing.
+
    CI passes on that commit even though the version it names is not published: `orb new --local` and the golden apps replace **every** gorbital module with the checkout, so nothing resolves from the proxy. If a job does fail on `unknown revision`, a `replace` is missing rather than the release being early — add it instead of pushing the tag to make the error go away.
 
 2. **Run the checks in CI, before any tag exists.** In Actions, run *Release library* with "Run workflow", the module `all` and the version. Both jobs must be green:

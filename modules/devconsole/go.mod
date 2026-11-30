@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	go.opentelemetry.io/otel/trace v1.47.0
-	gorbital.dev v0.3.6
+	gorbital.dev v0.4.0
 )
 
 require (

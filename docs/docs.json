@@ -1,7 +1,7 @@
 {
   "name": "gorbital",
-  "version": "v0.3.6",
-  "announcement": "v0.3.6 is out · a security release",
+  "version": "v0.4.0",
+  "announcement": "v0.4.0 is out · the pgx security fix, and row-level security checks for named scopes",
   "github": "https://github.com/gorbital/gorbital",
   "www": "https://gorbital.dev",
   "url": "https://docs.gorbital.dev",

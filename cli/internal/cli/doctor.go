@@ -460,8 +460,8 @@ func (d *doctor) database(ctx context.Context, env []string) {
 		// Problems with row-level security, from apps since ADR-0061.
 		RowLevelSecurity []string `json:"row_level_security"`
 		// Tenant tables without row-level security, whether or not it is
-		// on anywhere, from apps on gorbital.Main since the release after
-		// v0.3.6 (ADR-0094).
+		// on anywhere, from apps on gorbital.Main since v0.4.0
+		// (ADR-0094).
 		UnprotectedTables []string `json:"unprotected_tables"`
 	}
 	if jsonErr := json.Unmarshal([]byte(out), &s); err != nil || jsonErr != nil {

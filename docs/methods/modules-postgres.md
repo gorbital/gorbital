@@ -600,7 +600,7 @@ func CheckRowLevelSecurityFor(ctx context.Context, db DBTX, columns ...string) (
 
 CheckRowLevelSecurityFor reports row-level security like [CheckRowLevelSecurity](#CheckRowLevelSecurity), and also counts a table with a NOT NULL column named one of columns as a tenant table, so Unprotected lists it when its row-level security is off. An app whose scope keeps its ID in its own column, such as merchant\_id, passes that column; org\_id always counts.
 
-*Since `v0.4.0 (unreleased)`*
+*Since `v0.4.0`*
 
 **Example**
 
